@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   Profile,
   ProjectProgress,
@@ -57,6 +57,16 @@ type PersistedOperation =
   | { kind: 'note'; value: WeeklyNote }
   | { kind: 'profile'; value: Profile }
 
+type SessionState = {
+  epoch: number
+  userId: string | null
+}
+
+type SessionSnapshot = {
+  epoch: number
+  userId: string
+}
+
 function messageFrom(error: unknown) {
   if (error instanceof Error) {
     return error.message
@@ -95,6 +105,54 @@ function replaceNote(notes: WeeklyNote[], value: WeeklyNote) {
     : [...notes, value]
 }
 
+function resourceChanged(
+  key: string,
+  snapshot: ReadonlyMap<string, number>,
+  current: ReadonlyMap<string, number>,
+) {
+  return (snapshot.get(key) ?? 0) !== (current.get(key) ?? 0)
+}
+
+function mergeLoadedResources<T>(
+  currentValues: T[],
+  loadedValues: T[],
+  keyFor: (value: T) => string,
+  versionSnapshot: ReadonlyMap<string, number>,
+  currentVersions: ReadonlyMap<string, number>,
+) {
+  const currentByKey = new Map(
+    currentValues.map((value) => [keyFor(value), value]),
+  )
+  const loadedKeys = new Set<string>()
+  const merged: T[] = []
+
+  for (const loadedValue of loadedValues) {
+    const key = keyFor(loadedValue)
+    loadedKeys.add(key)
+
+    if (resourceChanged(key, versionSnapshot, currentVersions)) {
+      const currentValue = currentByKey.get(key)
+      if (currentValue) {
+        merged.push(currentValue)
+      }
+    } else {
+      merged.push(loadedValue)
+    }
+  }
+
+  for (const currentValue of currentValues) {
+    const key = keyFor(currentValue)
+    if (
+      !loadedKeys.has(key) &&
+      resourceChanged(key, versionSnapshot, currentVersions)
+    ) {
+      merged.push(currentValue)
+    }
+  }
+
+  return merged
+}
+
 export function useLearningData({
   userId,
   repository = learningRepository,
@@ -111,6 +169,29 @@ export function useLearningData({
   const operationVersionsRef = useRef(new Map<string, number>())
   const activeOperationsRef = useRef(new Map<string, number>())
   const pendingOperationsRef = useRef(new Map<string, PendingOperation>())
+  const sessionRef = useRef<SessionState>({ epoch: 0, userId })
+
+  useLayoutEffect(() => {
+    if (sessionRef.current.userId === userId) {
+      return
+    }
+
+    sessionRef.current = {
+      epoch: sessionRef.current.epoch + 1,
+      userId,
+    }
+    loadVersionRef.current += 1
+    operationVersionsRef.current.clear()
+    activeOperationsRef.current.clear()
+    pendingOperationsRef.current.clear()
+    setLoading(Boolean(userId))
+    setError(null)
+    setProfile(null)
+    setTasks([])
+    setProjects([])
+    setNotes([])
+    setSyncState('idle')
+  }, [userId])
 
   useEffect(() => {
     mountedRef.current = true
@@ -133,6 +214,9 @@ export function useLearningData({
       }
 
       if (!userId) {
+        operationVersionsRef.current.clear()
+        activeOperationsRef.current.clear()
+        pendingOperationsRef.current.clear()
         setLoading(false)
         setError(null)
         setProfile(null)
@@ -143,29 +227,75 @@ export function useLearningData({
         return
       }
 
+      const currentSession = sessionRef.current
+      if (currentSession.userId !== userId) {
+        return
+      }
+      const session: SessionSnapshot = {
+        epoch: currentSession.epoch,
+        userId,
+      }
+      const versionSnapshot = new Map(operationVersionsRef.current)
+
       setLoading(true)
       setError(null)
 
       try {
-        const data = await repository.loadLearningData(userId)
+        const data = await repository.loadLearningData(session.userId)
 
         if (
           cancelled ||
           !mountedRef.current ||
-          loadVersionRef.current !== loadVersion
+          loadVersionRef.current !== loadVersion ||
+          sessionRef.current.epoch !== session.epoch ||
+          sessionRef.current.userId !== session.userId
         ) {
           return
         }
 
-        setProfile(data.profile)
-        setTasks(data.tasks)
-        setProjects(data.projects)
-        setNotes(data.notes)
+        setProfile((current) =>
+          resourceChanged(
+            'profile:learning-start',
+            versionSnapshot,
+            operationVersionsRef.current,
+          )
+            ? current
+            : data.profile,
+        )
+        setTasks((current) =>
+          mergeLoadedResources(
+            current,
+            data.tasks,
+            (task) => `task:${task.taskId}`,
+            versionSnapshot,
+            operationVersionsRef.current,
+          ),
+        )
+        setProjects((current) =>
+          mergeLoadedResources(
+            current,
+            data.projects,
+            (project) => `project:${project.projectId}`,
+            versionSnapshot,
+            operationVersionsRef.current,
+          ),
+        )
+        setNotes((current) =>
+          mergeLoadedResources(
+            current,
+            data.notes,
+            (note) => `note:${note.weekNumber}`,
+            versionSnapshot,
+            operationVersionsRef.current,
+          ),
+        )
       } catch (loadError) {
         if (
           cancelled ||
           !mountedRef.current ||
-          loadVersionRef.current !== loadVersion
+          loadVersionRef.current !== loadVersion ||
+          sessionRef.current.epoch !== session.epoch ||
+          sessionRef.current.userId !== session.userId
         ) {
           return
         }
@@ -175,7 +305,9 @@ export function useLearningData({
         if (
           !cancelled &&
           mountedRef.current &&
-          loadVersionRef.current === loadVersion
+          loadVersionRef.current === loadVersion &&
+          sessionRef.current.epoch === session.epoch &&
+          sessionRef.current.userId === session.userId
         ) {
           setLoading(false)
         }
@@ -235,17 +367,16 @@ export function useLearningData({
     }
   }
 
-  async function persist(operation: PendingOperation) {
-    if (!userId) {
-      throw new Error('用户未登录，无法保存学习进度。')
-    }
-
+  async function persist(
+    operation: PendingOperation,
+    session: SessionSnapshot,
+  ) {
     switch (operation.kind) {
       case 'task':
         return {
           kind: 'task',
           value: await repository.saveTaskProgress(
-            userId,
+            session.userId,
             operation.taskId,
             operation.completed,
           ),
@@ -253,7 +384,7 @@ export function useLearningData({
       case 'project':
         return {
           kind: 'project',
-          value: await repository.saveProjectProgress(userId, {
+          value: await repository.saveProjectProgress(session.userId, {
             projectId: operation.projectId,
             status: operation.status,
             note: operation.note,
@@ -263,7 +394,7 @@ export function useLearningData({
         return {
           kind: 'note',
           value: await repository.saveWeeklyNote(
-            userId,
+            session.userId,
             operation.weekNumber,
             operation.content,
           ),
@@ -272,7 +403,7 @@ export function useLearningData({
         return {
           kind: 'profile',
           value: await repository.updateLearningStart(
-            userId,
+            session.userId,
             operation.learningStartedOn,
           ),
         } satisfies PersistedOperation
@@ -296,8 +427,25 @@ export function useLearningData({
     }
   }
 
-  function refreshSyncState() {
-    if (!mountedRef.current) {
+  function captureSession(): SessionSnapshot | null {
+    const session = sessionRef.current
+    if (!userId || session.userId !== userId) {
+      return null
+    }
+
+    return { epoch: session.epoch, userId }
+  }
+
+  function isCurrentSession(session: SessionSnapshot) {
+    return (
+      mountedRef.current &&
+      sessionRef.current.epoch === session.epoch &&
+      sessionRef.current.userId === session.userId
+    )
+  }
+
+  function refreshSyncState(session: SessionSnapshot) {
+    if (!isCurrentSession(session)) {
       return
     }
 
@@ -317,7 +465,12 @@ export function useLearningData({
   async function execute(
     operation: PendingOperation,
     optimistic: boolean,
+    session = captureSession(),
   ) {
+    if (!session || !isCurrentSession(session)) {
+      return
+    }
+
     const version =
       (operationVersionsRef.current.get(operation.key) ?? 0) + 1
     operationVersionsRef.current.set(operation.key, version)
@@ -331,14 +484,14 @@ export function useLearningData({
       if (pendingOperationsRef.current.size === 0) {
         setError(null)
       }
-      refreshSyncState()
+      refreshSyncState(session)
     }
 
     try {
-      const persisted = await persist(operation)
+      const persisted = await persist(operation, session)
 
       if (
-        !mountedRef.current ||
+        !isCurrentSession(session) ||
         operationVersionsRef.current.get(operation.key) !== version
       ) {
         return
@@ -350,10 +503,10 @@ export function useLearningData({
       if (pendingOperationsRef.current.size === 0) {
         setError(null)
       }
-      refreshSyncState()
+      refreshSyncState(session)
     } catch (saveError) {
       if (
-        !mountedRef.current ||
+        !isCurrentSession(session) ||
         operationVersionsRef.current.get(operation.key) !== version
       ) {
         return
@@ -419,8 +572,15 @@ export function useLearningData({
   }
 
   async function retryPending() {
+    const session = captureSession()
+    if (!session || !isCurrentSession(session)) {
+      return
+    }
+
     const pending = [...pendingOperationsRef.current.values()]
-    await Promise.all(pending.map((operation) => execute(operation, false)))
+    await Promise.all(
+      pending.map((operation) => execute(operation, false, session)),
+    )
   }
 
   return {

@@ -40,6 +40,23 @@ const initialData: LearningData = {
   notes: [],
 }
 
+const userBData: LearningData = {
+  profile: {
+    displayName: '用户 B',
+    learningStartedOn: '2026-08-01',
+  },
+  tasks: [
+    {
+      taskId: 'w1-d1',
+      completed: false,
+      completedAt: null,
+      updatedAt: '2026-08-01T08:00:00Z',
+    },
+  ],
+  projects: [],
+  notes: [],
+}
+
 function createFakeRepository(
   overrides: Partial<LearningRepository> = {},
 ): LearningRepository {
@@ -317,5 +334,168 @@ describe('useLearningData', () => {
     })
 
     expect(result.current.syncState).toBe('saved')
+  })
+
+  it('does not apply a save response from a previous user session', async () => {
+    const save = deferred<TaskProgress>()
+    const repository = createFakeRepository({
+      loadLearningData: vi.fn((userId) =>
+        Promise.resolve(userId === 'user-a' ? initialData : userBData),
+      ),
+      saveTaskProgress: vi.fn(() => save.promise),
+    })
+    const { result, rerender } = renderHook(
+      ({ userId }: { userId: string | null }) =>
+        useLearningData({ userId, repository }),
+      {
+        initialProps: { userId: 'user-a' },
+      },
+    )
+
+    await waitFor(() => {
+      expect(result.current.profile).toEqual(initialData.profile)
+    })
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+
+    rerender({ userId: 'user-b' })
+    await waitFor(() => {
+      expect(result.current.profile).toEqual(userBData.profile)
+    })
+
+    await act(async () => {
+      save.resolve({
+        taskId: 'w1-d1',
+        completed: true,
+        completedAt: '2026-07-15T09:00:00Z',
+        updatedAt: '2026-07-15T09:00:01Z',
+      })
+      await save.promise
+    })
+
+    expect(repository.saveTaskProgress).toHaveBeenCalledWith(
+      'user-a',
+      'w1-d1',
+      true,
+    )
+    expect(result.current.profile).toEqual(userBData.profile)
+    expect(result.current.tasks).toEqual(userBData.tasks)
+    expect(result.current.error).toBeNull()
+    expect(result.current.syncState).toBe('idle')
+  })
+
+  it('does not retry a pending operation after switching users', async () => {
+    const saveTaskProgress = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('用户 A 保存失败'))
+      .mockResolvedValue(userBData.tasks[0])
+    const repository = createFakeRepository({
+      loadLearningData: vi.fn((userId) =>
+        Promise.resolve(userId === 'user-a' ? initialData : userBData),
+      ),
+      saveTaskProgress,
+    })
+    const { result, rerender } = renderHook(
+      ({ userId }: { userId: string | null }) =>
+        useLearningData({ userId, repository }),
+      {
+        initialProps: { userId: 'user-a' },
+      },
+    )
+
+    await waitFor(() => {
+      expect(result.current.profile).toEqual(initialData.profile)
+    })
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+    await waitFor(() => {
+      expect(result.current.syncState).toBe('error')
+    })
+
+    rerender({ userId: 'user-b' })
+    await waitFor(() => {
+      expect(result.current.profile).toEqual(userBData.profile)
+    })
+
+    await act(async () => {
+      await result.current.retryPending()
+    })
+
+    expect(saveTaskProgress).toHaveBeenCalledTimes(1)
+    expect(saveTaskProgress).toHaveBeenCalledWith(
+      'user-a',
+      'w1-d1',
+      true,
+    )
+    expect(result.current.tasks).toEqual(userBData.tasks)
+    expect(result.current.error).toBeNull()
+    expect(result.current.syncState).toBe('idle')
+  })
+
+  it('merges unmodified resources from a late load by resource key', async () => {
+    const load = deferred<LearningData>()
+    const save = deferred<TaskProgress>()
+    const loadedData: LearningData = {
+      profile: initialData.profile,
+      tasks: [
+        initialData.tasks[0],
+        {
+          taskId: 'w1-d2',
+          completed: true,
+          completedAt: '2026-07-15T08:30:00Z',
+          updatedAt: '2026-07-15T08:30:01Z',
+        },
+      ],
+      projects: [
+        {
+          projectId: 'cli-calculator',
+          status: 'in_progress',
+          note: '完成参数解析',
+          updatedAt: '2026-07-15T08:40:00Z',
+        },
+      ],
+      notes: [
+        {
+          weekNumber: 1,
+          content: '继续练习循环',
+          updatedAt: '2026-07-15T08:50:00Z',
+        },
+      ],
+    }
+    const repository = createFakeRepository({
+      loadLearningData: vi.fn(() => load.promise),
+      saveTaskProgress: vi.fn(() => save.promise),
+    })
+    const { result } = renderHook(() =>
+      useLearningData({ userId: 'user-1', repository }),
+    )
+
+    await waitFor(() => {
+      expect(repository.loadLearningData).toHaveBeenCalledWith('user-1')
+    })
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+
+    await act(async () => {
+      load.resolve(loadedData)
+      await load.promise
+    })
+
+    expect(result.current.tasks).toEqual([
+      expect.objectContaining({
+        taskId: 'w1-d1',
+        completed: true,
+      }),
+      loadedData.tasks[1],
+    ])
+    expect(result.current.profile).toEqual(loadedData.profile)
+    expect(result.current.projects).toEqual(loadedData.projects)
+    expect(result.current.notes).toEqual(loadedData.notes)
   })
 })
