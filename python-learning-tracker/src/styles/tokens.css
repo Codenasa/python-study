@@ -1,13 +1,42 @@
+@font-face {
+  font-family: "Noto Sans SC Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/noto-sans-sc/files/noto-sans-sc-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF,
+    U+0131,
+    U+0152-0153,
+    U+02BB-02BC,
+    U+02C6,
+    U+02DA,
+    U+02DC,
+    U+0304,
+    U+0308,
+    U+0329,
+    U+2000-206F,
+    U+20AC,
+    U+2122,
+    U+2191,
+    U+2193,
+    U+2212,
+    U+2215,
+    U+FEFF,
+    U+FFFD;
+}
+
 :root {
   color-scheme: light;
-  font-family: "Noto Sans SC Variable", "Noto Sans SC", sans-serif;
+  font-family: var(--font-body);
   color: #18324f;
   background: #f5efe2;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
   --font-display: "ZCOOL XiaoWei", "Songti SC", serif;
-  --font-body: "Noto Sans SC Variable", "Noto Sans SC", sans-serif;
+  --font-body: "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
 
   --color-paper: #f5efe2;
   --color-paper-light: #fffaf0;
@@ -15,8 +44,8 @@
   --color-ink: #18324f;
   --color-ink-strong: #0d2742;
   --color-ink-soft: #627083;
-  --color-accent: #d95738;
-  --color-accent-deep: #aa3827;
+  --color-accent: #b9472d;
+  --color-accent-deep: #96351f;
   --color-highlight: #f2c94c;
   --color-success: #2f7654;
   --color-line: rgba(24, 50, 79, 0.17);

@@ -250,7 +250,7 @@
   border-color: var(--color-accent);
   padding: 0.5rem 0.75rem;
   color: inherit;
-  background: rgba(217, 87, 56, 0.08);
+  background: rgba(185, 71, 45, 0.08);
   font-size: inherit;
 }
 
@@ -350,7 +350,7 @@
 .progress-ring::after {
   position: absolute;
   inset: -0.35rem;
-  border: 1px dashed rgba(217, 87, 56, 0.32);
+  border: 1px dashed rgba(185, 71, 45, 0.32);
   border-radius: 50%;
   content: "";
   transform: rotate(12deg);
@@ -563,7 +563,7 @@
 .task-check.is-complete .task-check__copy strong {
   color: var(--color-ink-soft);
   text-decoration: line-through;
-  text-decoration-color: rgba(217, 87, 56, 0.55);
+  text-decoration-color: rgba(185, 71, 45, 0.55);
   text-decoration-thickness: 2px;
 }
 
@@ -991,7 +991,7 @@
   bottom: 0;
   left: 0.65rem;
   width: 1px;
-  background: rgba(217, 87, 56, 0.38);
+  background: rgba(185, 71, 45, 0.38);
   content: "";
 }
 
@@ -1024,7 +1024,7 @@
 
 .notes-editor__workspace textarea:focus {
   background-color: rgba(255, 250, 240, 0.54);
-  box-shadow: 0 0 0 3px rgba(217, 87, 56, 0.1);
+  box-shadow: 0 0 0 3px rgba(185, 71, 45, 0.1);
 }
 
 .notes-editor__count {
@@ -1086,6 +1086,12 @@
   border-color: var(--color-accent);
   color: var(--color-white-ink);
   background: var(--color-accent);
+}
+
+.learning-start-dialog__actions button[type="submit"]:not(:disabled):hover {
+  border-color: var(--color-accent-deep);
+  color: var(--color-white-ink);
+  background: var(--color-accent-deep);
 }
 
 @media (min-width: 1101px) {
