@@ -278,6 +278,39 @@ describe('learning repository queries', () => {
     expect(query.single).toHaveBeenCalledOnce()
   })
 
+  it('uses an explicit completedAt when saving a completed task', async () => {
+    const query = createQuery({
+      data: {
+        task_id: 'w1-d1',
+        completed: true,
+        completed_at: '2026-07-15T09:00:00Z',
+        updated_at: '2026-07-15T09:00:01Z',
+      },
+      error: null,
+    })
+    const repository = createLearningRepository(
+      asClient(vi.fn(() => query)),
+      () => '2026-07-15T10:00:00Z',
+    )
+
+    await repository.saveTaskProgress(
+      'user-1',
+      'w1-d1',
+      true,
+      '2026-07-15T09:00:00Z',
+    )
+
+    expect(query.upsert).toHaveBeenCalledWith(
+      {
+        user_id: 'user-1',
+        task_id: 'w1-d1',
+        completed: true,
+        completed_at: '2026-07-15T09:00:00Z',
+      },
+      { onConflict: 'user_id,task_id' },
+    )
+  })
+
   it('uses the resource conflict keys for projects and weekly notes', async () => {
     const projectQuery = createQuery({
       data: {

@@ -208,6 +208,67 @@ describe('useLearningData', () => {
     expect(saveTaskProgress).toHaveBeenCalledTimes(3)
   })
 
+  it('reuses the original completedAt when retrying a failed completion', async () => {
+    let attempts = 0
+    const saveTaskProgress = vi.fn(
+      (
+        userId: string,
+        taskId: string,
+        completed: boolean,
+        completedAt?: string,
+      ): Promise<TaskProgress> => {
+        void userId
+        attempts += 1
+        if (attempts === 1) {
+          return Promise.reject(new Error('第一次保存失败'))
+        }
+
+        return Promise.resolve({
+          taskId,
+          completed,
+          completedAt: completedAt ?? null,
+          updatedAt: '2026-07-15T09:00:01Z',
+        })
+      },
+    )
+    const repository = createFakeRepository({ saveTaskProgress })
+    const { result } = await renderLoadedHook(repository)
+
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-07-15T09:00:00Z'))
+      await act(async () => {
+        await result.current.toggleTask('w1-d1', true)
+      })
+
+      expect(result.current.syncState).toBe('error')
+      const completedAt = saveTaskProgress.mock.calls[0]?.[3]
+      expect(completedAt).toBe('2026-07-15T09:00:00.000Z')
+
+      vi.setSystemTime(new Date('2026-07-15T09:05:00Z'))
+      await act(async () => {
+        await result.current.retryPending()
+      })
+
+      expect(saveTaskProgress).toHaveBeenNthCalledWith(
+        1,
+        'user-1',
+        'w1-d1',
+        true,
+        completedAt,
+      )
+      expect(saveTaskProgress).toHaveBeenNthCalledWith(
+        2,
+        'user-1',
+        'w1-d1',
+        true,
+        completedAt,
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not let an older task response overwrite the latest toggle', async () => {
     const firstSave = deferred<TaskProgress>()
     const secondSave = deferred<TaskProgress>()
@@ -287,6 +348,56 @@ describe('useLearningData', () => {
       learningStartedOn: '2026-07-20',
     })
     expect(result.current.syncState).toBe('saved')
+  })
+
+  it('merges a late loaded profile into a failed optimistic learning start', async () => {
+    const load = deferred<LearningData>()
+    const save = deferred<Profile>()
+    const loadedProfile: Profile = {
+      displayName: '服务端名称',
+      learningStartedOn: '2026-07-15',
+    }
+    const repository = createFakeRepository({
+      loadLearningData: vi.fn(() => load.promise),
+      updateLearningStart: vi.fn(() => save.promise),
+    })
+    const { result } = renderHook(() =>
+      useLearningData({ userId: 'user-1', repository }),
+    )
+
+    await waitFor(() => {
+      expect(repository.loadLearningData).toHaveBeenCalledWith('user-1')
+    })
+
+    act(() => {
+      void result.current.updateLearningStart('2026-07-20')
+    })
+
+    expect(result.current.profile).toEqual({
+      displayName: null,
+      learningStartedOn: '2026-07-20',
+    })
+
+    await act(async () => {
+      save.reject(new Error('保存结果丢失'))
+      await expect(save.promise).rejects.toThrow('保存结果丢失')
+    })
+
+    await act(async () => {
+      load.resolve({
+        profile: loadedProfile,
+        tasks: [],
+        projects: [],
+        notes: [],
+      })
+      await load.promise
+    })
+
+    expect(result.current.profile).toEqual({
+      displayName: '服务端名称',
+      learningStartedOn: '2026-07-20',
+    })
+    expect(result.current.syncState).toBe('error')
   })
 
   it('optimistically updates projects and notes before their saves finish', async () => {
@@ -379,6 +490,7 @@ describe('useLearningData', () => {
       'user-a',
       'w1-d1',
       true,
+      expect.any(String),
     )
     expect(result.current.profile).toEqual(userBData.profile)
     expect(result.current.tasks).toEqual(userBData.tasks)
@@ -430,6 +542,7 @@ describe('useLearningData', () => {
       'user-a',
       'w1-d1',
       true,
+      expect.any(String),
     )
     expect(result.current.tasks).toEqual(userBData.tasks)
     expect(result.current.error).toBeNull()

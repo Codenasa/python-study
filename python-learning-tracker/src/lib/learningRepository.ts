@@ -82,6 +82,7 @@ export interface LearningRepository {
     userId: string,
     taskId: string,
     completed: boolean,
+    completedAt?: string,
   ) => Promise<TaskProgress>
   saveProjectProgress: (
     userId: string,
@@ -143,13 +144,13 @@ export function buildTaskUpsert(
   userId: string,
   taskId: string,
   completed: boolean,
-  now: string,
+  completedAt: string | null,
 ): TaskProgressInsert {
   return {
     user_id: userId,
     task_id: taskId,
     completed,
-    completed_at: completed ? now : null,
+    completed_at: completed ? completedAt : null,
   }
 }
 
@@ -252,8 +253,13 @@ export function createLearningRepository(
       }
     },
 
-    async saveTaskProgress(userId, taskId, completed) {
-      const payload = buildTaskUpsert(userId, taskId, completed, now())
+    async saveTaskProgress(userId, taskId, completed, completedAt) {
+      const payload = buildTaskUpsert(
+        userId,
+        taskId,
+        completed,
+        completed ? (completedAt ?? now()) : null,
+      )
       const { data, error } = await client
         .from('task_progress')
         .upsert(payload, { onConflict: 'user_id,task_id' })

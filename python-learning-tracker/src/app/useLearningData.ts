@@ -22,6 +22,7 @@ type TaskOperation = {
   key: string
   taskId: string
   completed: boolean
+  completedAt?: string
 }
 
 type ProjectOperation = {
@@ -256,15 +257,23 @@ export function useLearningData({
           return
         }
 
-        setProfile((current) =>
-          resourceChanged(
-            'profile:learning-start',
-            versionSnapshot,
-            operationVersionsRef.current,
-          )
-            ? current
-            : data.profile,
-        )
+        setProfile((current) => {
+          if (
+            !resourceChanged(
+              'profile:learning-start',
+              versionSnapshot,
+              operationVersionsRef.current,
+            )
+          ) {
+            return data.profile
+          }
+
+          return {
+            ...data.profile,
+            learningStartedOn:
+              current?.learningStartedOn ?? data.profile.learningStartedOn,
+          }
+        })
         setTasks((current) =>
           mergeLoadedResources(
             current,
@@ -333,7 +342,9 @@ export function useLearningData({
           replaceTask(current, {
             taskId: operation.taskId,
             completed: operation.completed,
-            completedAt: operation.completed ? updatedAt : null,
+            completedAt: operation.completed
+              ? operation.completedAt ?? updatedAt
+              : null,
             updatedAt,
           }),
         )
@@ -364,7 +375,10 @@ export function useLearningData({
                 ...current,
                 learningStartedOn: operation.learningStartedOn,
               }
-            : current,
+            : {
+                displayName: null,
+                learningStartedOn: operation.learningStartedOn,
+              },
         )
         break
     }
@@ -376,12 +390,24 @@ export function useLearningData({
   ) {
     switch (operation.kind) {
       case 'task':
+        if (operation.completed) {
+          return {
+            kind: 'task',
+            value: await repository.saveTaskProgress(
+              session.userId,
+              operation.taskId,
+              true,
+              operation.completedAt,
+            ),
+          } satisfies PersistedOperation
+        }
+
         return {
           kind: 'task',
           value: await repository.saveTaskProgress(
             session.userId,
             operation.taskId,
-            operation.completed,
+            false,
           ),
         } satisfies PersistedOperation
       case 'project':
@@ -529,6 +555,7 @@ export function useLearningData({
         key: `task:${taskId}`,
         taskId,
         completed,
+        completedAt: completed ? new Date().toISOString() : undefined,
       },
       true,
     )
