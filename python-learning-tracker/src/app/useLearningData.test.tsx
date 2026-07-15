@@ -1,0 +1,321 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type {
+  Profile,
+  ProjectProgress,
+  TaskProgress,
+  WeeklyNote,
+} from '../domain/types'
+import type {
+  LearningData,
+  LearningRepository,
+} from '../lib/learningRepository'
+import { useLearningData } from './useLearningData'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+
+  return { promise, resolve, reject }
+}
+
+const initialData: LearningData = {
+  profile: {
+    displayName: '小林',
+    learningStartedOn: '2026-07-15',
+  },
+  tasks: [
+    {
+      taskId: 'w1-d1',
+      completed: false,
+      completedAt: null,
+      updatedAt: '2026-07-15T08:00:00Z',
+    },
+  ],
+  projects: [],
+  notes: [],
+}
+
+function createFakeRepository(
+  overrides: Partial<LearningRepository> = {},
+): LearningRepository {
+  return {
+    loadLearningData: vi.fn().mockResolvedValue(initialData),
+    saveTaskProgress: vi.fn(),
+    saveProjectProgress: vi.fn(),
+    saveWeeklyNote: vi.fn(),
+    updateLearningStart: vi.fn(),
+    ...overrides,
+  }
+}
+
+async function renderLoadedHook(repository: LearningRepository) {
+  const hook = renderHook(() =>
+    useLearningData({ userId: 'user-1', repository }),
+  )
+
+  await waitFor(() => {
+    expect(hook.result.current.loading).toBe(false)
+  })
+
+  return hook
+}
+
+describe('useLearningData', () => {
+  it('loads the current user learning data once', async () => {
+    const repository = createFakeRepository()
+    const { result, rerender } = await renderLoadedHook(repository)
+
+    expect(repository.loadLearningData).toHaveBeenCalledTimes(1)
+    expect(repository.loadLearningData).toHaveBeenCalledWith('user-1')
+    expect(result.current.profile).toEqual(initialData.profile)
+    expect(result.current.tasks).toEqual(initialData.tasks)
+    expect(result.current.projects).toEqual([])
+    expect(result.current.notes).toEqual([])
+    expect(result.current.error).toBeNull()
+    expect(result.current.syncState).toBe('idle')
+
+    rerender()
+    expect(repository.loadLearningData).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates a task immediately and replaces it with the saved row', async () => {
+    const save = deferred<TaskProgress>()
+    const repository = createFakeRepository({
+      saveTaskProgress: vi.fn(() => save.promise),
+    })
+    const { result } = await renderLoadedHook(repository)
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+
+    expect(result.current.tasks[0]).toMatchObject({
+      taskId: 'w1-d1',
+      completed: true,
+    })
+    expect(result.current.tasks[0]?.completedAt).not.toBeNull()
+    expect(result.current.syncState).toBe('saving')
+
+    await act(async () => {
+      save.resolve({
+        taskId: 'w1-d1',
+        completed: true,
+        completedAt: '2026-07-15T09:00:00Z',
+        updatedAt: '2026-07-15T09:00:01Z',
+      })
+      await save.promise
+    })
+
+    expect(result.current.tasks[0]).toEqual({
+      taskId: 'w1-d1',
+      completed: true,
+      completedAt: '2026-07-15T09:00:00Z',
+      updatedAt: '2026-07-15T09:00:01Z',
+    })
+    expect(result.current.syncState).toBe('saved')
+  })
+
+  it('keeps the optimistic task value and exposes an error after saving fails', async () => {
+    const repository = createFakeRepository({
+      saveTaskProgress: vi
+        .fn()
+        .mockRejectedValue(new Error('网络连接已断开')),
+    })
+    const { result } = await renderLoadedHook(repository)
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+
+    expect(result.current.tasks[0]?.completed).toBe(true)
+
+    await waitFor(() => {
+      expect(result.current.syncState).toBe('error')
+    })
+    expect(result.current.tasks[0]?.completed).toBe(true)
+    expect(result.current.error).toBe('网络连接已断开')
+  })
+
+  it('retries only the latest failed operation for a resource and clears it', async () => {
+    const savedTask: TaskProgress = {
+      taskId: 'w1-d1',
+      completed: false,
+      completedAt: null,
+      updatedAt: '2026-07-15T10:00:00Z',
+    }
+    const saveTaskProgress = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('第一次失败'))
+      .mockRejectedValueOnce(new Error('第二次失败'))
+      .mockResolvedValueOnce(savedTask)
+    const repository = createFakeRepository({ saveTaskProgress })
+    const { result } = await renderLoadedHook(repository)
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+    await waitFor(() => {
+      expect(result.current.syncState).toBe('error')
+    })
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', false)
+    })
+    await waitFor(() => {
+      expect(saveTaskProgress).toHaveBeenCalledTimes(2)
+      expect(result.current.syncState).toBe('error')
+    })
+
+    await act(async () => {
+      await result.current.retryPending()
+    })
+
+    expect(saveTaskProgress).toHaveBeenCalledTimes(3)
+    expect(saveTaskProgress).toHaveBeenLastCalledWith(
+      'user-1',
+      'w1-d1',
+      false,
+    )
+    expect(result.current.tasks[0]).toEqual(savedTask)
+    expect(result.current.error).toBeNull()
+    expect(result.current.syncState).toBe('saved')
+
+    await act(async () => {
+      await result.current.retryPending()
+    })
+    expect(saveTaskProgress).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not let an older task response overwrite the latest toggle', async () => {
+    const firstSave = deferred<TaskProgress>()
+    const secondSave = deferred<TaskProgress>()
+    const saveTaskProgress = vi
+      .fn()
+      .mockImplementationOnce(() => firstSave.promise)
+      .mockImplementationOnce(() => secondSave.promise)
+    const repository = createFakeRepository({ saveTaskProgress })
+    const { result } = await renderLoadedHook(repository)
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+      void result.current.toggleTask('w1-d1', false)
+    })
+
+    expect(result.current.tasks[0]).toMatchObject({
+      completed: false,
+      completedAt: null,
+    })
+
+    await act(async () => {
+      secondSave.resolve({
+        taskId: 'w1-d1',
+        completed: false,
+        completedAt: null,
+        updatedAt: '2026-07-15T10:00:00Z',
+      })
+      await secondSave.promise
+    })
+
+    await act(async () => {
+      firstSave.resolve({
+        taskId: 'w1-d1',
+        completed: true,
+        completedAt: '2026-07-15T09:00:00Z',
+        updatedAt: '2026-07-15T09:00:00Z',
+      })
+      await firstSave.promise
+    })
+
+    expect(result.current.tasks[0]).toEqual({
+      taskId: 'w1-d1',
+      completed: false,
+      completedAt: null,
+      updatedAt: '2026-07-15T10:00:00Z',
+    })
+    expect(result.current.syncState).toBe('saved')
+  })
+
+  it('optimistically updates the learning start and applies the saved profile', async () => {
+    const save = deferred<Profile>()
+    const repository = createFakeRepository({
+      updateLearningStart: vi.fn(() => save.promise),
+    })
+    const { result } = await renderLoadedHook(repository)
+
+    act(() => {
+      void result.current.updateLearningStart('2026-07-20')
+    })
+
+    expect(result.current.profile).toEqual({
+      displayName: '小林',
+      learningStartedOn: '2026-07-20',
+    })
+    expect(result.current.syncState).toBe('saving')
+
+    await act(async () => {
+      save.resolve({
+        displayName: '服务端名称',
+        learningStartedOn: '2026-07-20',
+      })
+      await save.promise
+    })
+
+    expect(result.current.profile).toEqual({
+      displayName: '服务端名称',
+      learningStartedOn: '2026-07-20',
+    })
+    expect(result.current.syncState).toBe('saved')
+  })
+
+  it('optimistically updates projects and notes before their saves finish', async () => {
+    const projectSave = deferred<ProjectProgress>()
+    const noteSave = deferred<WeeklyNote>()
+    const repository = createFakeRepository({
+      saveProjectProgress: vi.fn(() => projectSave.promise),
+      saveWeeklyNote: vi.fn(() => noteSave.promise),
+    })
+    const { result } = await renderLoadedHook(repository)
+
+    act(() => {
+      void result.current.updateProject(
+        'cli-calculator',
+        'in_progress',
+        '完成参数解析',
+      )
+      void result.current.updateNote(2, '循环还需要练习')
+    })
+
+    expect(result.current.projects[0]).toMatchObject({
+      projectId: 'cli-calculator',
+      status: 'in_progress',
+      note: '完成参数解析',
+    })
+    expect(result.current.notes[0]).toMatchObject({
+      weekNumber: 2,
+      content: '循环还需要练习',
+    })
+    expect(result.current.syncState).toBe('saving')
+
+    await act(async () => {
+      projectSave.resolve({
+        projectId: 'cli-calculator',
+        status: 'in_progress',
+        note: '完成参数解析',
+        updatedAt: '2026-07-15T11:00:00Z',
+      })
+      noteSave.resolve({
+        weekNumber: 2,
+        content: '循环还需要练习',
+        updatedAt: '2026-07-15T11:00:00Z',
+      })
+      await Promise.all([projectSave.promise, noteSave.promise])
+    })
+
+    expect(result.current.syncState).toBe('saved')
+  })
+})
