@@ -33,6 +33,41 @@ vi.mock('../lib/supabase', () => ({
   },
 }))
 
+type FakeAuthOverrides = Partial<
+  Pick<
+    typeof authMocks,
+    | 'getSession'
+    | 'onAuthStateChange'
+    | 'signInWithPassword'
+    | 'signUp'
+    | 'signOut'
+  >
+>
+
+function createFakeClient(overrides: FakeAuthOverrides = {}) {
+  return {
+    auth: {
+      getSession: authMocks.getSession,
+      onAuthStateChange: authMocks.onAuthStateChange,
+      signInWithPassword: authMocks.signInWithPassword,
+      signUp: authMocks.signUp,
+      signOut: authMocks.signOut,
+      ...overrides,
+    },
+  }
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+
+  return { promise, reject, resolve }
+}
+
 const session = {
   access_token: 'access-token',
   refresh_token: 'refresh-token',
@@ -72,12 +107,14 @@ beforeEach(() => {
 })
 
 describe('AuthForm', () => {
-  it('submits login credentials to signIn', async () => {
+  it('calls onAuthenticated after a successful login', async () => {
     const user = userEvent.setup()
     const signIn = vi.fn().mockResolvedValue({ error: null })
+    const onAuthenticated = vi.fn()
 
     render(
       <AuthForm
+        onAuthenticated={onAuthenticated}
         signIn={signIn}
         signUp={vi.fn().mockResolvedValue({ error: null })}
       />,
@@ -93,16 +130,19 @@ describe('AuthForm', () => {
         'python123',
       )
     })
+    expect(onAuthenticated).toHaveBeenCalledOnce()
   })
 
-  it('shows the Chinese error returned by signIn', async () => {
+  it('does not call onAuthenticated when login fails', async () => {
     const user = userEvent.setup()
     const signIn = vi.fn().mockResolvedValue({
       error: '邮箱或密码错误，请检查后重试。',
     })
+    const onAuthenticated = vi.fn()
 
     render(
       <AuthForm
+        onAuthenticated={onAuthenticated}
         signIn={signIn}
         signUp={vi.fn().mockResolvedValue({ error: null })}
       />,
@@ -115,6 +155,7 @@ describe('AuthForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '邮箱或密码错误，请检查后重试。',
     )
+    expect(onAuthenticated).not.toHaveBeenCalled()
   })
 
   it('validates the minimum password length before registration', async () => {
@@ -145,9 +186,11 @@ describe('AuthForm', () => {
       error: null,
       needsEmailConfirmation: true,
     })
+    const onAuthenticated = vi.fn()
 
     render(
       <AuthForm
+        onAuthenticated={onAuthenticated}
         signIn={vi.fn().mockResolvedValue({ error: null })}
         signUp={signUp}
       />,
@@ -161,6 +204,33 @@ describe('AuthForm', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       '确认邮件已发送，请前往邮箱完成验证。',
     )
+    expect(onAuthenticated).not.toHaveBeenCalled()
+  })
+
+  it('calls onAuthenticated after registration returns a session', async () => {
+    const user = userEvent.setup()
+    const signUp = vi.fn().mockResolvedValue({
+      error: null,
+      needsEmailConfirmation: false,
+    })
+    const onAuthenticated = vi.fn()
+
+    render(
+      <AuthForm
+        onAuthenticated={onAuthenticated}
+        signIn={vi.fn().mockResolvedValue({ error: null })}
+        signUp={signUp}
+      />,
+    )
+
+    await user.click(screen.getByRole('tab', { name: '注册' }))
+    await user.type(screen.getByLabelText('邮箱'), 'learner@example.com')
+    await user.type(screen.getByLabelText('密码'), 'python123')
+    await user.click(screen.getByRole('button', { name: '创建账户' }))
+
+    await waitFor(() => {
+      expect(onAuthenticated).toHaveBeenCalledOnce()
+    })
   })
 })
 
@@ -201,6 +271,25 @@ function AuthActionProbe() {
 }
 
 describe('AuthProvider', () => {
+  it('uses an injected Supabase client instead of the production singleton', async () => {
+    const injectedGetSession = vi.fn().mockResolvedValue({
+      data: { session },
+      error: null,
+    })
+
+    render(
+      <AuthProvider
+        client={createFakeClient({ getSession: injectedGetSession })}
+      >
+        <AuthStateProbe />
+      </AuthProvider>,
+    )
+
+    expect(await screen.findByText('signed-in')).toBeInTheDocument()
+    expect(injectedGetSession).toHaveBeenCalledOnce()
+    expect(authMocks.getSession).not.toHaveBeenCalled()
+  })
+
   it('loads the session, follows auth changes, and unsubscribes on unmount', async () => {
     let authStateChange:
       | ((event: string, nextSession: Session | null) => void)
@@ -222,7 +311,7 @@ describe('AuthProvider', () => {
     })
 
     const { unmount } = render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <AuthStateProbe />
       </AuthProvider>,
     )
@@ -241,6 +330,62 @@ describe('AuthProvider', () => {
     expect(authMocks.unsubscribe).toHaveBeenCalledOnce()
   })
 
+  it('does not let a stale getSession result overwrite a newer auth event', async () => {
+    const deferredSession = createDeferred<{
+      data: { session: Session | null }
+      error: null
+    }>()
+    let authStateChange:
+      | ((event: string, nextSession: Session | null) => void)
+      | undefined
+
+    authMocks.getSession.mockReturnValue(deferredSession.promise)
+    authMocks.onAuthStateChange.mockImplementation((callback) => {
+      authStateChange = callback
+      return {
+        data: {
+          subscription: {
+            unsubscribe: authMocks.unsubscribe,
+          },
+        },
+      }
+    })
+
+    render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthStateProbe />
+      </AuthProvider>,
+    )
+
+    act(() => {
+      authStateChange?.('SIGNED_IN', session)
+    })
+    expect(screen.getByText('signed-in')).toBeInTheDocument()
+
+    await act(async () => {
+      deferredSession.resolve({
+        data: { session: null },
+        error: null,
+      })
+      await deferredSession.promise
+    })
+
+    expect(screen.getByText('signed-in')).toBeInTheDocument()
+  })
+
+  it('settles into a safe signed-out state when getSession rejects', async () => {
+    const initializationError = new Error('session initialization failed')
+    authMocks.getSession.mockRejectedValueOnce(initializationError)
+
+    render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthStateProbe />
+      </AuthProvider>,
+    )
+
+    expect(await screen.findByText('signed-out')).toBeInTheDocument()
+  })
+
   it.each([
     {
       button: 'provider-sign-in',
@@ -252,7 +397,13 @@ describe('AuthProvider', () => {
       button: 'provider-sign-up',
       method: authMocks.signUp,
       message: 'User already registered',
-      expected: '该邮箱已注册，请直接登录。',
+      expected: '如果该邮箱可以注册，我们会发送确认邮件，请检查收件箱。',
+    },
+    {
+      button: 'provider-sign-up',
+      method: authMocks.signUp,
+      message: 'duplicate user record',
+      expected: '如果该邮箱可以注册，我们会发送确认邮件，请检查收件箱。',
     },
     {
       button: 'provider-sign-up',
@@ -285,7 +436,7 @@ describe('AuthProvider', () => {
     })
 
     render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <AuthActionProbe />
       </AuthProvider>,
     )
@@ -307,7 +458,7 @@ describe('AuthProvider', () => {
     })
 
     render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <AuthActionProbe />
       </AuthProvider>,
     )
@@ -323,7 +474,7 @@ describe('AuthProvider', () => {
     const user = userEvent.setup()
 
     render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <AuthActionProbe />
       </AuthProvider>,
     )
@@ -343,7 +494,7 @@ describe('ProtectedRoute', () => {
     authMocks.getSession.mockReturnValue(new Promise(() => undefined))
 
     render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <MemoryRouter initialEntries={['/private']}>
           <Routes>
             <Route element={<ProtectedRoute />}>
@@ -359,7 +510,7 @@ describe('ProtectedRoute', () => {
 
   it('redirects signed-out visitors to the auth page', async () => {
     render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <MemoryRouter initialEntries={['/private']}>
           <Routes>
             <Route path="/auth" element={<p>auth page</p>} />
@@ -381,7 +532,7 @@ describe('ProtectedRoute', () => {
     })
 
     render(
-      <AuthProvider>
+      <AuthProvider client={createFakeClient()}>
         <MemoryRouter initialEntries={['/private']}>
           <Routes>
             <Route element={<ProtectedRoute />}>

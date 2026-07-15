@@ -1,4 +1,4 @@
-import type { Session } from '@supabase/supabase-js'
+import type { Session, SupabaseClient } from '@supabase/supabase-js'
 import {
   createContext,
   useContext,
@@ -19,6 +19,22 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<AuthResult>
   signUp: (email: string, password: string) => Promise<AuthResult>
   signOut: () => Promise<AuthResult>
+}
+
+export interface AuthClient {
+  auth: Pick<
+    SupabaseClient['auth'],
+    | 'getSession'
+    | 'onAuthStateChange'
+    | 'signInWithPassword'
+    | 'signUp'
+    | 'signOut'
+  >
+}
+
+interface AuthProviderProps {
+  children: ReactNode
+  client?: AuthClient
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
@@ -51,10 +67,11 @@ function translateAuthError(error: unknown) {
   }
 
   if (
+    message.includes('duplicate') ||
     message.includes('already registered') ||
     message.includes('already been registered')
   ) {
-    return '该邮箱已注册，请直接登录。'
+    return '如果该邮箱可以注册，我们会发送确认邮件，请检查收件箱。'
   }
 
   if (
@@ -76,30 +93,42 @@ function translateAuthError(error: unknown) {
   return '认证操作失败，请稍后重试。'
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({
+  children,
+  client = supabase,
+}: AuthProviderProps) {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let isMounted = true
+    let receivedAuthEvent = false
 
-    void supabase.auth
-      .getSession()
-      .then(({ data }) => {
-        if (isMounted) {
+    async function initializeSession() {
+      try {
+        const { data } = await client.auth.getSession()
+
+        if (isMounted && !receivedAuthEvent) {
           setSession(data.session)
         }
-      })
-      .finally(() => {
-        if (isMounted) {
+      } catch {
+        if (isMounted && !receivedAuthEvent) {
+          setSession(null)
+        }
+      } finally {
+        if (isMounted && !receivedAuthEvent) {
           setLoading(false)
         }
-      })
+      }
+    }
+
+    void initializeSession()
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = client.auth.onAuthStateChange((_event, nextSession) => {
       if (isMounted) {
+        receivedAuthEvent = true
         setSession(nextSession)
         setLoading(false)
       }
@@ -109,14 +138,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isMounted = false
       subscription.unsubscribe()
     }
-  }, [])
+  }, [client])
 
   async function signIn(
     email: string,
     password: string,
   ): Promise<AuthResult> {
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { error } = await client.auth.signInWithPassword({
         email,
         password,
       })
@@ -132,7 +161,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password: string,
   ): Promise<AuthResult> {
     try {
-      const { data, error } = await supabase.auth.signUp({ email, password })
+      const { data, error } = await client.auth.signUp({ email, password })
 
       if (error) {
         return { error: translateAuthError(error) }
@@ -149,7 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signOut(): Promise<AuthResult> {
     try {
-      const { error } = await supabase.auth.signOut()
+      const { error } = await client.auth.signOut()
 
       return { error: error ? translateAuthError(error) : null }
     } catch (error) {

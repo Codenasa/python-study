@@ -1,7 +1,9 @@
 import { type FormEvent, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth, type AuthResult } from '../app/AuthProvider'
 
 interface AuthFormProps {
+  onAuthenticated?: () => void
   signIn: (email: string, password: string) => Promise<AuthResult>
   signUp: (email: string, password: string) => Promise<AuthResult>
 }
@@ -10,7 +12,11 @@ type AuthMode = 'signIn' | 'signUp'
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-export function AuthForm({ signIn, signUp }: AuthFormProps) {
+export function AuthForm({
+  onAuthenticated,
+  signIn,
+  signUp,
+}: AuthFormProps) {
   const [mode, setMode] = useState<AuthMode>('signIn')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -59,7 +65,10 @@ export function AuthForm({ signIn, signUp }: AuthFormProps) {
 
       if (mode === 'signUp' && result.needsEmailConfirmation) {
         setConfirmation('确认邮件已发送，请前往邮箱完成验证。')
+        return
       }
+
+      onAuthenticated?.()
     } catch {
       setError('认证操作失败，请稍后重试。')
     } finally {
@@ -178,8 +187,15 @@ export function AuthForm({ signIn, signUp }: AuthFormProps) {
 
 export function AuthPage() {
   const { signIn, signUp } = useAuth()
+  const navigate = useNavigate()
 
-  return <AuthForm signIn={signIn} signUp={signUp} />
+  return (
+    <AuthForm
+      onAuthenticated={() => navigate('/', { replace: true })}
+      signIn={signIn}
+      signUp={signUp}
+    />
+  )
 }
 
 export default AuthPage
