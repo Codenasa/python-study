@@ -67,14 +67,6 @@ function translateAuthError(error: unknown) {
   }
 
   if (
-    message.includes('duplicate') ||
-    message.includes('already registered') ||
-    message.includes('already been registered')
-  ) {
-    return '如果该邮箱可以注册，我们会发送确认邮件，请检查收件箱。'
-  }
-
-  if (
     message.includes('password should be at least') ||
     message.includes('password too short') ||
     message.includes('weak password')
@@ -91,6 +83,16 @@ function translateAuthError(error: unknown) {
   }
 
   return '认证操作失败，请稍后重试。'
+}
+
+function isDuplicateRegistrationError(error: unknown) {
+  const message = getErrorMessage(error).toLowerCase()
+
+  return (
+    message.includes('duplicate') ||
+    message.includes('already registered') ||
+    message.includes('already been registered')
+  )
 }
 
 export function AuthProvider({
@@ -164,6 +166,10 @@ export function AuthProvider({
       const { data, error } = await client.auth.signUp({ email, password })
 
       if (error) {
+        if (isDuplicateRegistrationError(error)) {
+          return { error: null, needsEmailConfirmation: true }
+        }
+
         return { error: translateAuthError(error) }
       }
 
@@ -172,6 +178,10 @@ export function AuthProvider({
         needsEmailConfirmation: data.session === null,
       }
     } catch (error) {
+      if (isDuplicateRegistrationError(error)) {
+        return { error: null, needsEmailConfirmation: true }
+      }
+
       return { error: translateAuthError(error) }
     }
   }

@@ -265,8 +265,25 @@ function AuthActionProbe() {
       <button type="button" onClick={() => void signOut().then(setResult)}>
         provider-sign-out
       </button>
+      <output data-testid="auth-result">{JSON.stringify(result)}</output>
       <output>{result.error ?? String(result.needsEmailConfirmation ?? '')}</output>
     </>
+  )
+}
+
+function AuthRegistrationFormProbe({
+  onAuthenticated,
+}: {
+  onAuthenticated: () => void
+}) {
+  const { signUp } = useAuth()
+
+  return (
+    <AuthForm
+      onAuthenticated={onAuthenticated}
+      signIn={vi.fn().mockResolvedValue({ error: null })}
+      signUp={signUp}
+    />
   )
 }
 
@@ -396,20 +413,14 @@ describe('AuthProvider', () => {
     {
       button: 'provider-sign-up',
       method: authMocks.signUp,
-      message: 'User already registered',
-      expected: '如果该邮箱可以注册，我们会发送确认邮件，请检查收件箱。',
-    },
-    {
-      button: 'provider-sign-up',
-      method: authMocks.signUp,
-      message: 'duplicate user record',
-      expected: '如果该邮箱可以注册，我们会发送确认邮件，请检查收件箱。',
-    },
-    {
-      button: 'provider-sign-up',
-      method: authMocks.signUp,
       message: 'Password should be at least 8 characters',
       expected: '密码至少需要 8 个字符。',
+    },
+    {
+      button: 'provider-sign-up',
+      method: authMocks.signUp,
+      message: 'Failed to fetch',
+      expected: '网络连接失败，请检查网络后重试。',
     },
     {
       button: 'provider-sign-in',
@@ -450,6 +461,61 @@ describe('AuthProvider', () => {
     })
   })
 
+  it.each([
+    {
+      label: 'a registration that requires email confirmation',
+      configure: () =>
+        authMocks.signUp.mockResolvedValueOnce({
+          data: { session: null, user: session.user },
+          error: null,
+        }),
+    },
+    {
+      label: 'an already registered response',
+      configure: () =>
+        authMocks.signUp.mockResolvedValueOnce({
+          data: { session: null, user: null },
+          error: { message: 'User already registered' },
+        }),
+    },
+    {
+      label: 'a duplicate user response',
+      configure: () =>
+        authMocks.signUp.mockResolvedValueOnce({
+          data: { session: null, user: null },
+          error: { message: 'duplicate user record' },
+        }),
+    },
+    {
+      label: 'an already registered exception',
+      configure: () =>
+        authMocks.signUp.mockRejectedValueOnce(
+          new Error('User already registered'),
+        ),
+    },
+  ])('normalizes $label to the same AuthResult', async ({ configure }) => {
+    const user = userEvent.setup()
+    configure()
+
+    render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthActionProbe />
+      </AuthProvider>,
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'provider-sign-up' }),
+    )
+
+    const resultOutput = await screen.findByTestId('auth-result')
+    expect(resultOutput.textContent).toBe(
+      JSON.stringify({
+        error: null,
+        needsEmailConfirmation: true,
+      }),
+    )
+  })
+
   it('marks registration without a session as needing email confirmation', async () => {
     const user = userEvent.setup()
     authMocks.signUp.mockResolvedValueOnce({
@@ -467,7 +533,95 @@ describe('AuthProvider', () => {
       screen.getByRole('button', { name: 'provider-sign-up' }),
     )
 
-    expect(await screen.findByText('true')).toBeInTheDocument()
+    const resultOutput = await screen.findByTestId('auth-result')
+    expect(resultOutput.textContent).toBe(
+      JSON.stringify({
+        error: null,
+        needsEmailConfirmation: true,
+      }),
+    )
+  })
+
+  it.each([
+    {
+      label: 'a registration that requires email confirmation',
+      configure: () =>
+        authMocks.signUp.mockResolvedValueOnce({
+          data: { session: null, user: session.user },
+          error: null,
+        }),
+    },
+    {
+      label: 'an already registered response',
+      configure: () =>
+        authMocks.signUp.mockResolvedValueOnce({
+          data: { session: null, user: null },
+          error: { message: 'User already registered' },
+        }),
+    },
+    {
+      label: 'a duplicate user response',
+      configure: () =>
+        authMocks.signUp.mockResolvedValueOnce({
+          data: { session: null, user: null },
+          error: { message: 'duplicate user record' },
+        }),
+    },
+  ])('uses the confirmation UI for $label', async ({ configure }) => {
+    const user = userEvent.setup()
+    const onAuthenticated = vi.fn()
+    configure()
+
+    render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthRegistrationFormProbe onAuthenticated={onAuthenticated} />
+      </AuthProvider>,
+    )
+
+    await user.click(screen.getByRole('tab', { name: '注册' }))
+    await user.type(screen.getByLabelText('邮箱'), 'learner@example.com')
+    await user.type(screen.getByLabelText('密码'), 'python123')
+    await user.click(screen.getByRole('button', { name: '创建账户' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '确认邮件已发送，请前往邮箱完成验证。',
+    )
+    expect(onAuthenticated).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      label: 'a weak password response',
+      message: 'Weak password',
+      expected: '密码至少需要 8 个字符。',
+    },
+    {
+      label: 'a network response',
+      message: 'Failed to fetch',
+      expected: '网络连接失败，请检查网络后重试。',
+    },
+  ])('keeps $label as a visible error', async ({ expected, message }) => {
+    const user = userEvent.setup()
+    const onAuthenticated = vi.fn()
+    authMocks.signUp.mockResolvedValueOnce({
+      data: { session: null, user: null },
+      error: { message },
+    })
+
+    render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthRegistrationFormProbe onAuthenticated={onAuthenticated} />
+      </AuthProvider>,
+    )
+
+    await user.click(screen.getByRole('tab', { name: '注册' }))
+    await user.type(screen.getByLabelText('邮箱'), 'learner@example.com')
+    await user.type(screen.getByLabelText('密码'), 'python123')
+    await user.click(screen.getByRole('button', { name: '创建账户' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(onAuthenticated).not.toHaveBeenCalled()
   })
 
   it('signs out through Supabase', async () => {
