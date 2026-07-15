@@ -11,7 +11,7 @@ import { SyncStatus } from './SyncStatus'
 type NotesEditorProps = {
   initialWeek: number
   notes: WeeklyNote[]
-  updateNote: (weekNumber: number, content: string) => void | Promise<void>
+  updateNote: (weekNumber: number, content: string) => Promise<boolean>
   syncState?: SyncState
   onRetry?: () => void | Promise<void>
 }
@@ -64,7 +64,12 @@ export function NotesEditor({
     }
   }
 
-  const flushOnUnmount = useEffectEvent((weekNumber: number) => {
+  const flushOnExit = useEffectEvent((weekNumber: number) => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+
     const content = takeChangedNote(
       draftsRef.current,
       savedRef.current,
@@ -76,11 +81,14 @@ export function NotesEditor({
   })
 
   useEffect(() => {
+    function handlePageHide() {
+      flushOnExit(selectedWeekRef.current)
+    }
+
+    window.addEventListener('pagehide', handlePageHide)
     return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-      }
-      flushOnUnmount(selectedWeekRef.current)
+      window.removeEventListener('pagehide', handlePageHide)
+      flushOnExit(selectedWeekRef.current)
     }
   }, [])
 

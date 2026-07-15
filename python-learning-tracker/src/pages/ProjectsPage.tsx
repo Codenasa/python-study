@@ -1,4 +1,9 @@
-import { useRef, useState } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react'
 import { useLearningDataContext } from '../app/LearningDataProvider'
 import { SyncStatus } from '../components/SyncStatus'
 import { learningProjects } from '../data/curriculum'
@@ -15,7 +20,7 @@ type ProjectEditorProps = {
     projectId: string,
     status: ProjectStatus,
     note: string,
-  ) => void | Promise<void>
+  ) => Promise<boolean>
 }
 
 const statusLabels: Record<ProjectStatus, string> = {
@@ -33,11 +38,53 @@ function ProjectEditor({
     progress?.status ?? 'not_started',
   )
   const [note, setNote] = useState(progress?.note ?? '')
+  const statusRef = useRef(status)
+  const noteRef = useRef(note)
   const submittedNoteRef = useRef(progress?.note ?? '')
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  function cancelPendingSave() {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }
 
   function save(nextStatus: ProjectStatus, nextNote: string) {
     submittedNoteRef.current = nextNote
     void updateProject(project.id, nextStatus, nextNote)
+  }
+
+  function flushNote() {
+    cancelPendingSave()
+    const nextNote = noteRef.current
+    if (nextNote !== submittedNoteRef.current) {
+      save(statusRef.current, nextNote)
+    }
+  }
+
+  const flushOnExit = useEffectEvent(() => {
+    flushNote()
+  })
+
+  useEffect(() => {
+    function handlePageHide() {
+      flushOnExit()
+    }
+
+    window.addEventListener('pagehide', handlePageHide)
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide)
+      flushOnExit()
+    }
+  }, [])
+
+  function scheduleSave() {
+    cancelPendingSave()
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      flushNote()
+    }, 500)
   }
 
   return (
@@ -60,8 +107,10 @@ function ProjectEditor({
         value={status}
         onChange={(event) => {
           const nextStatus = event.target.value as ProjectStatus
+          cancelPendingSave()
+          save(nextStatus, noteRef.current)
+          statusRef.current = nextStatus
           setStatus(nextStatus)
-          save(nextStatus, note)
         }}
       >
         {(Object.keys(statusLabels) as ProjectStatus[]).map((value) => (
@@ -79,11 +128,11 @@ function ProjectEditor({
         rows={4}
         value={note}
         placeholder="记录选题、下一步或项目链接。"
-        onChange={(event) => setNote(event.target.value)}
-        onBlur={() => {
-          if (note !== submittedNoteRef.current) {
-            save(status, note)
-          }
+        onChange={(event) => {
+          const nextNote = event.target.value
+          noteRef.current = nextNote
+          setNote(nextNote)
+          scheduleSave()
         }}
       />
     </article>

@@ -324,9 +324,14 @@ describe('useLearningData', () => {
       updateLearningStart: vi.fn(() => save.promise),
     })
     const { result } = await renderLoadedHook(repository)
+    let saveSucceeded: boolean | undefined
 
     act(() => {
-      void result.current.updateLearningStart('2026-07-20')
+      void result.current
+        .updateLearningStart('2026-07-20')
+        .then((succeeded) => {
+          saveSucceeded = succeeded
+        })
     })
 
     expect(result.current.profile).toEqual({
@@ -348,6 +353,26 @@ describe('useLearningData', () => {
       learningStartedOn: '2026-07-20',
     })
     expect(result.current.syncState).toBe('saved')
+    expect(saveSucceeded).toBe(true)
+  })
+
+  it('returns false when a learning start save is queued for retry', async () => {
+    const repository = createFakeRepository({
+      updateLearningStart: vi
+        .fn()
+        .mockRejectedValue(new Error('起始日保存失败')),
+    })
+    const { result } = await renderLoadedHook(repository)
+    let saveSucceeded: boolean | undefined
+
+    await act(async () => {
+      saveSucceeded =
+        await result.current.updateLearningStart('2026-07-20')
+    })
+
+    expect(saveSucceeded).toBe(false)
+    expect(result.current.syncState).toBe('error')
+    expect(result.current.error).toBe('起始日保存失败')
   })
 
   it('merges a late loaded profile into a failed optimistic learning start', async () => {

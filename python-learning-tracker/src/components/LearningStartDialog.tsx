@@ -4,7 +4,7 @@ type LearningStartDialogProps = {
   open: boolean
   initialDate: string
   onClose: () => void
-  onSave: (date: string) => void | Promise<void>
+  onSave: (date: string) => Promise<boolean>
 }
 
 function isValidDate(date: string) {
@@ -47,8 +47,12 @@ export function LearningStartDialog({
     setSaving(true)
 
     try {
-      await onSave(date)
-      onClose()
+      const saved = await onSave(date)
+      if (saved) {
+        onClose()
+      } else {
+        setError('起始日保存失败，请稍后重试。')
+      }
     } catch {
       setError('起始日保存失败，请稍后重试。')
     } finally {

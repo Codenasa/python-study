@@ -9,7 +9,10 @@ import { WeekRail } from './WeekRail'
 type RoadmapViewProps = {
   currentWeek: number
   completedTaskIds: Set<string>
-  toggleTask: (taskId: string, nextCompleted: boolean) => void | Promise<void>
+  toggleTask: (
+    taskId: string,
+    nextCompleted: boolean,
+  ) => Promise<boolean>
   syncState: SyncState
   onRetry?: () => void | Promise<void>
 }

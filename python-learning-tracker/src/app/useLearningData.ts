@@ -497,7 +497,7 @@ export function useLearningData({
     session = captureSession(),
   ) {
     if (!session || !isCurrentSession(session)) {
-      return
+      return false
     }
 
     const version =
@@ -523,7 +523,7 @@ export function useLearningData({
         !isCurrentSession(session) ||
         operationVersionsRef.current.get(operation.key) !== version
       ) {
-        return
+        return false
       }
 
       applyPersisted(persisted)
@@ -533,18 +533,20 @@ export function useLearningData({
         setError(null)
       }
       refreshSyncState(session)
+      return true
     } catch (saveError) {
       if (
         !isCurrentSession(session) ||
         operationVersionsRef.current.get(operation.key) !== version
       ) {
-        return
+        return false
       }
 
       activeOperationsRef.current.delete(operation.key)
       pendingOperationsRef.current.set(operation.key, operation)
       setError(messageFrom(saveError))
       setSyncState('error')
+      return false
     }
   }
 

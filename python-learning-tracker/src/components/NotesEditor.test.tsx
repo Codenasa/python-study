@@ -80,6 +80,33 @@ describe('NotesEditor', () => {
     expect(updateNote).toHaveBeenCalledWith(1, '离开前保存')
   })
 
+  it('flushes the latest draft on pagehide without repeating on unmount', async () => {
+    const user = setupTimedUser()
+    const updateNote = vi.fn()
+    const view = render(
+      <NotesEditor
+        initialWeek={1}
+        notes={[]}
+        updateNote={updateNote}
+        syncState="idle"
+        onRetry={vi.fn()}
+      />,
+    )
+
+    await user.type(
+      screen.getByLabelText('第 1 周学习笔记'),
+      '页面离开前保存最新内容',
+    )
+    window.dispatchEvent(new PageTransitionEvent('pagehide'))
+
+    expect(updateNote).toHaveBeenCalledTimes(1)
+    expect(updateNote).toHaveBeenCalledWith(1, '页面离开前保存最新内容')
+
+    view.unmount()
+
+    expect(updateNote).toHaveBeenCalledTimes(1)
+  })
+
   it('does not save unchanged initial content', async () => {
     vi.useFakeTimers()
     const updateNote = vi.fn()
