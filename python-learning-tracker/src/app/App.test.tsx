@@ -13,6 +13,14 @@ const authMocks = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
 }))
 
+const learningMocks = vi.hoisted(() => ({
+  loadLearningData: vi.fn(),
+  saveTaskProgress: vi.fn(),
+  saveProjectProgress: vi.fn(),
+  saveWeeklyNote: vi.fn(),
+  updateLearningStart: vi.fn(),
+}))
+
 vi.mock('../lib/supabase', () => ({
   supabase: {
     auth: {
@@ -23,6 +31,11 @@ vi.mock('../lib/supabase', () => ({
       signOut: authMocks.signOut,
     },
   },
+}))
+
+vi.mock('../lib/learningRepository', () => ({
+  default: learningMocks,
+  learningRepository: learningMocks,
 }))
 
 const session = {
@@ -62,6 +75,40 @@ beforeEach(() => {
     error: null,
   })
   authMocks.signOut.mockResolvedValue({ error: null })
+  learningMocks.loadLearningData.mockResolvedValue({
+    profile: {
+      displayName: '小派',
+      learningStartedOn: '2026-07-01',
+    },
+    tasks: [],
+    projects: [],
+    notes: [],
+  })
+  learningMocks.saveTaskProgress.mockResolvedValue({
+    taskId: 'w1-d1',
+    completed: true,
+    completedAt: '2026-07-15T08:00:00.000Z',
+    updatedAt: '2026-07-15T08:00:00.000Z',
+  })
+  learningMocks.saveProjectProgress.mockImplementation(
+    async (_userId, value) => ({
+      ...value,
+      updatedAt: '2026-07-15T08:00:00.000Z',
+    }),
+  )
+  learningMocks.saveWeeklyNote.mockImplementation(
+    async (_userId, weekNumber, content) => ({
+      weekNumber,
+      content,
+      updatedAt: '2026-07-15T08:00:00.000Z',
+    }),
+  )
+  learningMocks.updateLearningStart.mockImplementation(
+    async (_userId, learningStartedOn) => ({
+      displayName: '小派',
+      learningStartedOn,
+    }),
+  )
 })
 
 describe('App', () => {
@@ -82,8 +129,15 @@ describe('App', () => {
     render(<App />)
 
     expect(
-      await screen.findByRole('heading', { name: '学习总览' }),
+      await screen.findByRole('heading', {
+        name: '72 项练习，逐页完成',
+      }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '学习总览' }),
+    ).toBeInTheDocument()
+    expect(learningMocks.loadLearningData).toHaveBeenCalledOnce()
+    expect(learningMocks.loadLearningData).toHaveBeenCalledWith('user-1')
   })
 
   it('navigates to the protected dashboard after successful login', async () => {
@@ -118,7 +172,97 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: '登录账户' }))
 
     expect(
-      await screen.findByRole('heading', { name: '学习总览' }),
+      await screen.findByRole('heading', {
+        name: '72 项练习，逐页完成',
+      }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '学习总览' }),
+    ).toBeInTheDocument()
+  })
+
+  it('navigates across the protected learning pages', async () => {
+    const user = userEvent.setup()
+    authMocks.getSession.mockResolvedValue({
+      data: { session },
+      error: null,
+    })
+
+    render(<App />)
+
+    const desktopNavigation = await screen.findByRole('navigation', {
+      name: '主导航',
+    })
+    await user.click(
+      desktopNavigation.querySelector<HTMLAnchorElement>(
+        'a[href="/roadmap"]',
+      )!,
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '12 周学习路线' }),
+    ).toBeInTheDocument()
+  })
+
+  it('recalculates the current week as soon as the learning start changes', async () => {
+    const user = userEvent.setup()
+    const today = new Date()
+    const initialStart = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - 14,
+    )
+    const toDateInput = (date: Date) =>
+      [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ].join('-')
+
+    authMocks.getSession.mockResolvedValue({
+      data: { session },
+      error: null,
+    })
+    learningMocks.loadLearningData.mockResolvedValue({
+      profile: {
+        displayName: '小派',
+        learningStartedOn: toDateInput(initialStart),
+      },
+      tasks: [],
+      projects: [],
+      notes: [],
+    })
+    learningMocks.updateLearningStart.mockReturnValue(new Promise(() => {}))
+
+    render(<App />)
+
+    expect(await screen.findByText('第 3 周')).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: '设置学习起始日' }),
+    )
+    await user.clear(screen.getByLabelText('学习起始日'))
+    await user.type(screen.getByLabelText('学习起始日'), toDateInput(today))
+    await user.click(screen.getByRole('button', { name: '保存起始日' }))
+
+    expect(await screen.findByText('第 1 周')).toBeInTheDocument()
+  })
+
+  it('shows a visible error when sign out fails', async () => {
+    const user = userEvent.setup()
+    authMocks.getSession.mockResolvedValue({
+      data: { session },
+      error: null,
+    })
+    authMocks.signOut.mockResolvedValue({
+      error: { message: 'network request failed' },
+    })
+
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '退出登录' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '网络连接失败，请检查网络后重试。',
+    )
   })
 })
