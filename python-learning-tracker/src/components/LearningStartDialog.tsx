@@ -1,4 +1,10 @@
-import { type FormEvent, useState } from 'react'
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 type LearningStartDialogProps = {
   open: boolean
@@ -6,6 +12,15 @@ type LearningStartDialogProps = {
   onClose: () => void
   onSave: (date: string) => Promise<boolean>
 }
+
+const focusableSelector = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
 
 function isValidDate(date: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
@@ -30,9 +45,68 @@ export function LearningStartDialog({
   const [date, setDate] = useState(initialDate)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const dateInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+
+    dateInputRef.current?.focus()
+
+    return () => {
+      if (previousFocus?.isConnected) {
+        previousFocus.focus()
+      }
+    }
+  }, [open])
 
   if (!open) {
     return null
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape' && !saving) {
+      event.preventDefault()
+      onClose()
+      return
+    }
+
+    if (event.key !== 'Tab') {
+      return
+    }
+
+    const focusableElements = Array.from(
+      dialogRef.current?.querySelectorAll<HTMLElement>(focusableSelector) ?? [],
+    )
+    const firstElement = focusableElements[0]
+    const lastElement = focusableElements.at(-1)
+    const activeElement = document.activeElement
+
+    if (!firstElement || !lastElement) {
+      event.preventDefault()
+      return
+    }
+
+    if (!dialogRef.current?.contains(activeElement)) {
+      event.preventDefault()
+      firstElement.focus()
+      return
+    }
+
+    if (event.shiftKey && activeElement === firstElement) {
+      event.preventDefault()
+      lastElement.focus()
+    } else if (!event.shiftKey && activeElement === lastElement) {
+      event.preventDefault()
+      firstElement.focus()
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -62,10 +136,12 @@ export function LearningStartDialog({
 
   return (
     <div
+      ref={dialogRef}
       className="learning-start-dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="learning-start-title"
+      onKeyDown={handleKeyDown}
     >
       <div className="learning-start-dialog__panel">
         <header>
@@ -77,6 +153,7 @@ export function LearningStartDialog({
         <form noValidate onSubmit={(event) => void handleSubmit(event)}>
           <label htmlFor="learning-start-date">学习起始日</label>
           <input
+            ref={dateInputRef}
             id="learning-start-date"
             type="date"
             value={date}

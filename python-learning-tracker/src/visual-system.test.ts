@@ -58,10 +58,12 @@ describe('workbook visual system', () => {
     expect(mainSource).not.toContain(
       "import '@fontsource-variable/noto-sans-sc/index.css'",
     )
-    expect(mainSource).toContain(
+    expect(mainSource).not.toContain(
       "import '@fontsource/zcool-xiaowei/chinese-simplified.css'",
     )
-    expect(mainSource).toContain("import '@fontsource/zcool-xiaowei/latin.css'")
+    expect(mainSource).not.toContain(
+      "import '@fontsource/zcool-xiaowei/latin.css'",
+    )
     expect(mainSource).not.toContain(
       "import '@fontsource/zcool-xiaowei/index.css'",
     )
@@ -74,8 +76,18 @@ describe('workbook visual system', () => {
     expect(tokensSource).toContain(
       '@fontsource-variable/noto-sans-sc/files/noto-sans-sc-latin-wght-normal.woff2',
     )
+    expect(tokensSource).not.toContain(
+      '@fontsource/zcool-xiaowei/files/zcool-xiaowei-chinese-simplified-400-normal.woff2',
+    )
+    expect(tokensSource).toContain(
+      '@fontsource/zcool-xiaowei/files/zcool-xiaowei-latin-400-normal.woff2',
+    )
+    expect(tokensSource).not.toContain('.woff"')
     expect(tokensSource).toContain(
       '--font-body: "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif;',
+    )
+    expect(tokensSource).toContain(
+      '--font-display: "ZCOOL XiaoWei", "Songti SC", "STSong", SimSun, serif;',
     )
     expect(
       tokensSource.match(/noto-sans-sc-[^/)"']+\.woff2/g),
@@ -179,5 +191,23 @@ describe('workbook visual system', () => {
     expect(learningSource).toContain(
       'background: var(--color-accent-deep);',
     )
+  })
+
+  it('keeps the progress ornament inside a 320px viewport', () => {
+    expect(learningSource).toContain('@media (max-width: 359px)')
+
+    const narrowViewport = learningSource.slice(
+      learningSource.indexOf('@media (max-width: 359px)'),
+    )
+    const progressRingRule = rulesFor(
+      narrowViewport,
+      '.progress-ring',
+    )[0]
+
+    expect(progressRingRule).toBeDefined()
+    if (!progressRingRule) return
+
+    expect(declaration(progressRingRule, 'width')).toBe('7rem')
+    expect(declaration(progressRingRule, 'margin-right')).toBe('0.5rem')
   })
 })

@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+output/playwright
+test-results
 *.local
 .env*
 !.env.example

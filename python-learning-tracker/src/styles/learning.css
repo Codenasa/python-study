@@ -1375,3 +1375,14 @@
     min-height: 44px;
   }
 }
+
+@media (max-width: 359px) {
+  .dashboard-progress {
+    gap: var(--space-3);
+  }
+
+  .progress-ring {
+    width: 7rem;
+    margin-right: 0.5rem;
+  }
+}
