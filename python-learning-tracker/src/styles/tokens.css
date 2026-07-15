@@ -1,0 +1,48 @@
+:root {
+  color-scheme: light;
+  font-family: "Noto Sans SC Variable", "Noto Sans SC", sans-serif;
+  color: #18324f;
+  background: #f5efe2;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+
+  --font-display: "ZCOOL XiaoWei", "Songti SC", serif;
+  --font-body: "Noto Sans SC Variable", "Noto Sans SC", sans-serif;
+
+  --color-paper: #f5efe2;
+  --color-paper-light: #fffaf0;
+  --color-paper-deep: #e8ddc8;
+  --color-ink: #18324f;
+  --color-ink-strong: #0d2742;
+  --color-ink-soft: #627083;
+  --color-accent: #d95738;
+  --color-accent-deep: #aa3827;
+  --color-highlight: #f2c94c;
+  --color-success: #2f7654;
+  --color-line: rgba(24, 50, 79, 0.17);
+  --color-line-strong: rgba(24, 50, 79, 0.34);
+  --color-white-ink: #fffaf0;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  --radius-small: 0.45rem;
+  --radius-medium: 0.85rem;
+  --radius-large: 1.35rem;
+  --shadow-paper: 0 1.25rem 3.5rem rgba(48, 36, 22, 0.1);
+  --shadow-lift: 0 0.8rem 1.8rem rgba(36, 31, 23, 0.12);
+
+  --sidebar-width: 15.5rem;
+  --mobile-nav-height: 4.75rem;
+  --content-width: 76rem;
+  --reading-width: 58rem;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-stamp: cubic-bezier(0.34, 1.56, 0.64, 1);
+}

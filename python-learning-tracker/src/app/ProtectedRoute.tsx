@@ -7,19 +7,11 @@ export function ProtectedRoute() {
   if (loading) {
     return (
       <main
+        className="page-state page-state--loading"
         aria-live="polite"
-        style={{
-          minHeight: '100vh',
-          display: 'grid',
-          placeItems: 'center',
-          background: '#f4efe6',
-          color: '#183153',
-        }}
       >
-        <div style={{ textAlign: 'center' }}>
-          <strong style={{ fontSize: '2rem', letterSpacing: '-0.04em' }}>
-            PyPath
-          </strong>
+        <div className="page-state__content">
+          <strong className="page-state__brand">PyPath</strong>
           <p>正在准备你的学习路径...</p>
         </div>
       </main>

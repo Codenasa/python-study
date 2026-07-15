@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react'
+
 type ProgressRingProps = {
   value: number
   label: string
@@ -15,6 +17,11 @@ export function ProgressRing({ value, label }: ProgressRingProps) {
       aria-valuemax={100}
       aria-valuenow={normalizedValue}
       data-progress={normalizedValue}
+      style={
+        {
+          '--ring-progress': `${normalizedValue}%`,
+        } as CSSProperties
+      }
     >
       <strong className="progress-ring__value">{normalizedValue}%</strong>
       <span className="progress-ring__label">{label}</span>

@@ -12,7 +12,12 @@ export function SyncStatus({ state, onRetry }: SyncStatusProps) {
 
   if (state === 'error') {
     return (
-      <div role="status" aria-live="assertive">
+      <div
+        className="sync-status sync-status--error"
+        role="status"
+        aria-live="assertive"
+        aria-atomic="true"
+      >
         <button type="button" onClick={() => void onRetry()}>
           保存失败，点击重试
         </button>
@@ -21,7 +26,12 @@ export function SyncStatus({ state, onRetry }: SyncStatusProps) {
   }
 
   return (
-    <div role="status" aria-live="polite">
+    <div
+      className={`sync-status sync-status--${state}`}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
       {state === 'saving' ? '正在保存…' : '已同步'}
     </div>
   )
