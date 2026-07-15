@@ -233,10 +233,6 @@
   vertical-align: 0.05em;
 }
 
-.sync-status--saving::before {
-  animation: sync-pulse 900ms ease-in-out infinite alternate;
-}
-
 .sync-status--saved {
   color: var(--color-success);
 }
@@ -256,13 +252,6 @@
   color: inherit;
   background: rgba(217, 87, 56, 0.08);
   font-size: inherit;
-}
-
-@keyframes sync-pulse {
-  to {
-    opacity: 0.28;
-    transform: scale(0.72);
-  }
 }
 
 .dashboard-page {

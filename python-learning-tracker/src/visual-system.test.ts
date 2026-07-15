@@ -37,4 +37,22 @@ describe('workbook visual system', () => {
     expect(learningSource).toContain('grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.72fr)')
     expect(learningSource).toContain('conic-gradient')
   })
+
+  it('limits motion to page reveals, checkbox stamps, and roadmap expansion', () => {
+    const styleSource = [authSource, globalSource, learningSource].join('\n')
+    const keyframes = [
+      ...styleSource.matchAll(/@keyframes\s+([\w-]+)/g),
+    ].map((match) => match[1])
+
+    expect(new Set(keyframes)).toEqual(
+      new Set(['page-arrive', 'route-arrive', 'stamp-down']),
+    )
+    expect(learningSource).toContain(
+      'animation: stamp-down 320ms var(--ease-stamp) both',
+    )
+    expect(learningSource).toContain(
+      'animation: route-arrive 260ms var(--ease-out) both',
+    )
+    expect(learningSource).not.toContain('sync-pulse')
+  })
 })
