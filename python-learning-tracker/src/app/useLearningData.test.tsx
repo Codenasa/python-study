@@ -436,6 +436,147 @@ describe('useLearningData', () => {
     expect(result.current.syncState).toBe('idle')
   })
 
+  it('preserves an immediate task toggle while merging a late initial load', async () => {
+    const load = deferred<LearningData>()
+    const save = deferred<TaskProgress>()
+    const loadedData: LearningData = {
+      profile: initialData.profile,
+      tasks: [
+        initialData.tasks[0],
+        {
+          taskId: 'w1-d2',
+          completed: true,
+          completedAt: '2026-07-15T08:30:00Z',
+          updatedAt: '2026-07-15T08:30:01Z',
+        },
+      ],
+      projects: [
+        {
+          projectId: 'cli-calculator',
+          status: 'in_progress',
+          note: '完成参数解析',
+          updatedAt: '2026-07-15T08:40:00Z',
+        },
+      ],
+      notes: [
+        {
+          weekNumber: 1,
+          content: '继续练习循环',
+          updatedAt: '2026-07-15T08:50:00Z',
+        },
+      ],
+    }
+    const repository = createFakeRepository({
+      loadLearningData: vi.fn(() => load.promise),
+      saveTaskProgress: vi.fn(() => save.promise),
+    })
+    const { result } = renderHook(() =>
+      useLearningData({ userId: 'user-1', repository }),
+    )
+
+    act(() => {
+      void result.current.toggleTask('w1-d1', true)
+    })
+
+    await waitFor(() => {
+      expect(repository.loadLearningData).toHaveBeenCalledWith('user-1')
+    })
+
+    await act(async () => {
+      load.resolve(loadedData)
+      await load.promise
+    })
+
+    expect(result.current.tasks).toEqual([
+      expect.objectContaining({
+        taskId: 'w1-d1',
+        completed: true,
+      }),
+      loadedData.tasks[1],
+    ])
+    expect(result.current.profile).toEqual(loadedData.profile)
+    expect(result.current.projects).toEqual(loadedData.projects)
+    expect(result.current.notes).toEqual(loadedData.notes)
+  })
+
+  it('preserves an immediate project update while merging a new user late load', async () => {
+    const load = deferred<LearningData>()
+    const save = deferred<ProjectProgress>()
+    const loadedData: LearningData = {
+      profile: userBData.profile,
+      tasks: [
+        userBData.tasks[0],
+        {
+          taskId: 'w1-d2',
+          completed: true,
+          completedAt: '2026-08-01T08:30:00Z',
+          updatedAt: '2026-08-01T08:30:01Z',
+        },
+      ],
+      projects: [
+        {
+          projectId: 'cli-calculator',
+          status: 'not_started',
+          note: '',
+          updatedAt: '2026-08-01T08:40:00Z',
+        },
+      ],
+      notes: [
+        {
+          weekNumber: 1,
+          content: '用户 B 的学习笔记',
+          updatedAt: '2026-08-01T08:50:00Z',
+        },
+      ],
+    }
+    const repository = createFakeRepository({
+      loadLearningData: vi.fn((loadedUserId) =>
+        loadedUserId === 'user-a' ? Promise.resolve(initialData) : load.promise,
+      ),
+      saveProjectProgress: vi.fn(() => save.promise),
+    })
+    const { result, rerender } = renderHook(
+      ({ userId }: { userId: string }) =>
+        useLearningData({ userId, repository }),
+      {
+        initialProps: { userId: 'user-a' },
+      },
+    )
+
+    await waitFor(() => {
+      expect(result.current.profile).toEqual(initialData.profile)
+    })
+
+    rerender({ userId: 'user-b' })
+    act(() => {
+      void result.current.updateProject(
+        'cli-calculator',
+        'completed',
+        '新用户立即完成',
+      )
+    })
+
+    await waitFor(() => {
+      expect(repository.loadLearningData).toHaveBeenCalledWith('user-b')
+    })
+
+    await act(async () => {
+      load.resolve(loadedData)
+      await load.promise
+    })
+
+    expect(result.current.projects).toEqual([
+      expect.objectContaining({
+        projectId: 'cli-calculator',
+        status: 'completed',
+        note: '新用户立即完成',
+      }),
+    ])
+    expect(result.current.profile).toEqual(loadedData.profile)
+    expect(result.current.tasks).toEqual(loadedData.tasks)
+    expect(result.current.notes).toEqual(loadedData.notes)
+  })
+
   it('merges unmodified resources from a late load by resource key', async () => {
     const load = deferred<LearningData>()
     const save = deferred<TaskProgress>()

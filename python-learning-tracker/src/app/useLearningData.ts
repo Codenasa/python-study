@@ -204,6 +204,15 @@ export function useLearningData({
   useEffect(() => {
     const loadVersion = loadVersionRef.current + 1
     loadVersionRef.current = loadVersion
+    const currentSession = sessionRef.current
+    const session: SessionSnapshot | null =
+      userId && currentSession.userId === userId
+        ? {
+            epoch: currentSession.epoch,
+            userId,
+          }
+        : null
+    const versionSnapshot = new Map(operationVersionsRef.current)
     let cancelled = false
 
     async function load() {
@@ -227,15 +236,9 @@ export function useLearningData({
         return
       }
 
-      const currentSession = sessionRef.current
-      if (currentSession.userId !== userId) {
+      if (!session) {
         return
       }
-      const session: SessionSnapshot = {
-        epoch: currentSession.epoch,
-        userId,
-      }
-      const versionSnapshot = new Map(operationVersionsRef.current)
 
       setLoading(true)
       setError(null)
