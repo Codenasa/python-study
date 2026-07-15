@@ -1,0 +1,185 @@
+import type { Session } from '@supabase/supabase-js'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react'
+import { supabase } from '../lib/supabase'
+
+export interface AuthResult {
+  error: string | null
+  needsEmailConfirmation?: boolean
+}
+
+interface AuthContextValue {
+  session: Session | null
+  loading: boolean
+  signIn: (email: string, password: string) => Promise<AuthResult>
+  signUp: (email: string, password: string) => Promise<AuthResult>
+  signOut: () => Promise<AuthResult>
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined)
+
+function getErrorMessage(error: unknown) {
+  if (error instanceof Error) {
+    return error.message
+  }
+
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message
+  }
+
+  return ''
+}
+
+function translateAuthError(error: unknown) {
+  const message = getErrorMessage(error).toLowerCase()
+
+  if (
+    message.includes('invalid login credentials') ||
+    message.includes('invalid credentials')
+  ) {
+    return '邮箱或密码错误，请检查后重试。'
+  }
+
+  if (
+    message.includes('already registered') ||
+    message.includes('already been registered')
+  ) {
+    return '该邮箱已注册，请直接登录。'
+  }
+
+  if (
+    message.includes('password should be at least') ||
+    message.includes('password too short') ||
+    message.includes('weak password')
+  ) {
+    return '密码至少需要 8 个字符。'
+  }
+
+  if (
+    message.includes('failed to fetch') ||
+    message.includes('fetch failed') ||
+    message.includes('network')
+  ) {
+    return '网络连接失败，请检查网络后重试。'
+  }
+
+  return '认证操作失败，请稍后重试。'
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let isMounted = true
+
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (isMounted) {
+          setSession(data.session)
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setLoading(false)
+        }
+      })
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (isMounted) {
+        setSession(nextSession)
+        setLoading(false)
+      }
+    })
+
+    return () => {
+      isMounted = false
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  async function signIn(
+    email: string,
+    password: string,
+  ): Promise<AuthResult> {
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      })
+
+      return { error: error ? translateAuthError(error) : null }
+    } catch (error) {
+      return { error: translateAuthError(error) }
+    }
+  }
+
+  async function signUp(
+    email: string,
+    password: string,
+  ): Promise<AuthResult> {
+    try {
+      const { data, error } = await supabase.auth.signUp({ email, password })
+
+      if (error) {
+        return { error: translateAuthError(error) }
+      }
+
+      return {
+        error: null,
+        needsEmailConfirmation: data.session === null,
+      }
+    } catch (error) {
+      return { error: translateAuthError(error) }
+    }
+  }
+
+  async function signOut(): Promise<AuthResult> {
+    try {
+      const { error } = await supabase.auth.signOut()
+
+      return { error: error ? translateAuthError(error) : null }
+    } catch (error) {
+      return { error: translateAuthError(error) }
+    }
+  }
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        loading,
+        signIn,
+        signUp,
+        signOut,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  )
+}
+
+// The provider and its required hook intentionally share this module.
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth() {
+  const context = useContext(AuthContext)
+
+  if (!context) {
+    throw new Error('useAuth must be used within AuthProvider')
+  }
+
+  return context
+}
