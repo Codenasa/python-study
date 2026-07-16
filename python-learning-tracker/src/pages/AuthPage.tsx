@@ -22,18 +22,15 @@ export function AuthForm({
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirmation, setConfirmation] = useState<string | null>(null)
 
   function selectMode(nextMode: AuthMode) {
     setMode(nextMode)
     setError(null)
-    setConfirmation(null)
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
-    setConfirmation(null)
 
     if (!email.trim()) {
       setError('请输入邮箱地址。')
@@ -60,11 +57,6 @@ export function AuthForm({
 
       if (result.error) {
         setError(result.error)
-        return
-      }
-
-      if (mode === 'signUp' && result.needsEmailConfirmation) {
-        setConfirmation('确认邮件已发送，请前往邮箱完成验证。')
         return
       }
 
@@ -156,12 +148,6 @@ export function AuthForm({
                 {error}
               </p>
             ) : null}
-            {confirmation ? (
-              <p className="auth-message auth-success" role="status">
-                {confirmation}
-              </p>
-            ) : null}
-
             <button className="auth-submit" type="submit" disabled={pending}>
               {pending
                 ? mode === 'signIn'
@@ -176,7 +162,7 @@ export function AuthForm({
           <p className="auth-footnote">
             {mode === 'signIn'
               ? '使用你的邮箱和密码继续学习。'
-              : '注册后可能需要先完成邮箱验证。'}
+              : '注册后将直接登录并开始学习。'}
           </p>
         </div>
       </section>

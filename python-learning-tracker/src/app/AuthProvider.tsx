@@ -10,7 +10,6 @@ import { supabase } from '../lib/supabase'
 
 export interface AuthResult {
   error: string | null
-  needsEmailConfirmation?: boolean
 }
 
 interface AuthContextValue {
@@ -85,16 +84,6 @@ function translateAuthError(error: unknown) {
   return '认证操作失败，请稍后重试。'
 }
 
-function isDuplicateRegistrationError(error: unknown) {
-  const message = getErrorMessage(error).toLowerCase()
-
-  return (
-    message.includes('duplicate') ||
-    message.includes('already registered') ||
-    message.includes('already been registered')
-  )
-}
-
 export function AuthProvider({
   children,
   client = supabase,
@@ -163,25 +152,14 @@ export function AuthProvider({
     password: string,
   ): Promise<AuthResult> {
     try {
-      const { data, error } = await client.auth.signUp({ email, password })
+      const { error } = await client.auth.signUp({ email, password })
 
       if (error) {
-        if (isDuplicateRegistrationError(error)) {
-          return { error: null, needsEmailConfirmation: true }
-        }
-
         return { error: translateAuthError(error) }
       }
 
-      return {
-        error: null,
-        needsEmailConfirmation: data.session === null,
-      }
+      return { error: null }
     } catch (error) {
-      if (isDuplicateRegistrationError(error)) {
-        return { error: null, needsEmailConfirmation: true }
-      }
-
       return { error: translateAuthError(error) }
     }
   }

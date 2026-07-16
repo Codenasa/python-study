@@ -39,9 +39,8 @@ VITE_SUPABASE_ANON_KEY=your-public-anon-key
 2. 打开 SQL Editor，将
    `supabase/migrations/202607150001_initial_schema.sql` 的完整内容粘贴并执行。
 3. 在 Authentication 的 Providers 页面启用 Email/Password。
-4. 按环境设置邮箱确认：
-   - 生产环境建议开启 `Confirm email`，用户必须点击邮件链接后才能登录。
-   - 本地快速验收可暂时关闭；若开启，测试账号 A、B 都要先完成邮箱确认。
+4. 在 Email Provider 设置中关闭 `Confirm email`。本项目使用邮箱和密码直接注册；
+   注册成功后 Supabase 会立即创建登录会话并进入学习应用，不发送确认邮件。
 5. 在 Authentication 的 URL Configuration 中配置：
    - 本地阶段的 Site URL：`http://localhost:5173`
    - 部署后的 Site URL：`https://pypath-learning.vercel.app`

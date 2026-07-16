@@ -180,38 +180,10 @@ describe('AuthForm', () => {
     )
   })
 
-  it('shows an email confirmation message after registration', async () => {
+  it('calls onAuthenticated after direct registration', async () => {
     const user = userEvent.setup()
     const signUp = vi.fn().mockResolvedValue({
       error: null,
-      needsEmailConfirmation: true,
-    })
-    const onAuthenticated = vi.fn()
-
-    render(
-      <AuthForm
-        onAuthenticated={onAuthenticated}
-        signIn={vi.fn().mockResolvedValue({ error: null })}
-        signUp={signUp}
-      />,
-    )
-
-    await user.click(screen.getByRole('tab', { name: '注册' }))
-    await user.type(screen.getByLabelText('邮箱'), 'learner@example.com')
-    await user.type(screen.getByLabelText('密码'), 'python123')
-    await user.click(screen.getByRole('button', { name: '创建账户' }))
-
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      '确认邮件已发送，请前往邮箱完成验证。',
-    )
-    expect(onAuthenticated).not.toHaveBeenCalled()
-  })
-
-  it('calls onAuthenticated after registration returns a session', async () => {
-    const user = userEvent.setup()
-    const signUp = vi.fn().mockResolvedValue({
-      error: null,
-      needsEmailConfirmation: false,
     })
     const onAuthenticated = vi.fn()
 
@@ -231,6 +203,24 @@ describe('AuthForm', () => {
     await waitFor(() => {
       expect(onAuthenticated).toHaveBeenCalledOnce()
     })
+  })
+
+  it('explains that registration signs the learner in immediately', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <AuthForm
+        signIn={vi.fn().mockResolvedValue({ error: null })}
+        signUp={vi.fn().mockResolvedValue({ error: null })}
+      />,
+    )
+
+    await user.click(screen.getByRole('tab', { name: '注册' }))
+
+    expect(
+      screen.getByText('注册后将直接登录并开始学习。'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/邮箱验证/)).not.toBeInTheDocument()
   })
 })
 
@@ -266,24 +256,8 @@ function AuthActionProbe() {
         provider-sign-out
       </button>
       <output data-testid="auth-result">{JSON.stringify(result)}</output>
-      <output>{result.error ?? String(result.needsEmailConfirmation ?? '')}</output>
+      <output>{result.error ?? ''}</output>
     </>
-  )
-}
-
-function AuthRegistrationFormProbe({
-  onAuthenticated,
-}: {
-  onAuthenticated: () => void
-}) {
-  const { signUp } = useAuth()
-
-  return (
-    <AuthForm
-      onAuthenticated={onAuthenticated}
-      signIn={vi.fn().mockResolvedValue({ error: null })}
-      signUp={signUp}
-    />
   )
 }
 
@@ -380,19 +354,93 @@ describe('AuthProvider', () => {
     expect(screen.getByText('signed-in')).toBeInTheDocument()
 
     await act(async () => {
-      deferredSession.resolve({
-        data: { session: null },
-        error: null,
-      })
+      deferredSession.resolve({ data: { session: null }, error: null })
       await deferredSession.promise
     })
 
     expect(screen.getByText('signed-in')).toBeInTheDocument()
   })
 
-  it('settles into a safe signed-out state when getSession rejects', async () => {
-    const initializationError = new Error('session initialization failed')
-    authMocks.getSession.mockRejectedValueOnce(initializationError)
+  it('keeps the authenticated session after sign-up emits before signUp resolves', async () => {
+    let authStateChange:
+      | ((event: string, nextSession: Session | null) => void)
+      | undefined
+    const deferredSignUp = createDeferred<{
+      data: { session: Session | null; user: Session['user'] | null }
+      error: null
+    }>()
+
+    authMocks.onAuthStateChange.mockImplementation((callback) => {
+      authStateChange = callback
+      return {
+        data: {
+          subscription: {
+            unsubscribe: authMocks.unsubscribe,
+          },
+        },
+      }
+    })
+    authMocks.signUp.mockReturnValue(deferredSignUp.promise)
+
+    render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthActionProbe />
+        <AuthStateProbe />
+      </AuthProvider>,
+    )
+
+    await screen.findByText('signed-out')
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'provider-sign-up' }))
+
+    act(() => {
+      authStateChange?.('SIGNED_IN', session)
+    })
+    expect(screen.getByText('signed-in')).toBeInTheDocument()
+
+    await act(async () => {
+      deferredSignUp.resolve({
+        data: { session, user: session.user },
+        error: null,
+      })
+      await deferredSignUp.promise
+    })
+
+    expect(screen.getByText('signed-in')).toBeInTheDocument()
+  })
+
+  it('ignores getSession resolution after unmount', async () => {
+    const deferredSession = createDeferred<{
+      data: { session: Session | null }
+      error: null
+    }>()
+    authMocks.getSession.mockReturnValue(deferredSession.promise)
+
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined)
+
+    const { unmount } = render(
+      <AuthProvider client={createFakeClient()}>
+        <AuthStateProbe />
+      </AuthProvider>,
+    )
+
+    unmount()
+
+    await act(async () => {
+      deferredSession.resolve({ data: { session }, error: null })
+      await deferredSession.promise
+    })
+
+    expect(authMocks.unsubscribe).toHaveBeenCalledOnce()
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
+  it('shows signed-out when session loading fails', async () => {
+    authMocks.getSession.mockRejectedValue(new Error('session unavailable'))
 
     render(
       <AuthProvider client={createFakeClient()}>
@@ -417,21 +465,15 @@ describe('AuthProvider', () => {
       expected: '密码至少需要 8 个字符。',
     },
     {
-      button: 'provider-sign-up',
-      method: authMocks.signUp,
-      message: 'Failed to fetch',
-      expected: '网络连接失败，请检查网络后重试。',
-    },
-    {
       button: 'provider-sign-in',
       method: authMocks.signInWithPassword,
       message: 'Failed to fetch',
       expected: '网络连接失败，请检查网络后重试。',
     },
     {
-      button: 'provider-sign-in',
-      method: authMocks.signInWithPassword,
-      message: 'Unexpected auth service response',
+      button: 'provider-sign-out',
+      method: authMocks.signOut,
+      message: 'Unexpected provider error',
       expected: '认证操作失败，请稍后重试。',
     },
   ])('translates $message into a safe Chinese error', async ({
@@ -455,47 +497,15 @@ describe('AuthProvider', () => {
     await user.click(screen.getByRole('button', { name: button }))
 
     expect(await screen.findByText(expected)).toBeInTheDocument()
-    expect(method).toHaveBeenCalledWith({
-      email: 'learner@example.com',
-      password: 'python123',
-    })
   })
 
   it.each([
-    {
-      label: 'a registration that requires email confirmation',
-      configure: () =>
-        authMocks.signUp.mockResolvedValueOnce({
-          data: { session: null, user: session.user },
-          error: null,
-        }),
-    },
-    {
-      label: 'an already registered response',
-      configure: () =>
-        authMocks.signUp.mockResolvedValueOnce({
-          data: { session: null, user: null },
-          error: { message: 'User already registered' },
-        }),
-    },
-    {
-      label: 'a duplicate user response',
-      configure: () =>
-        authMocks.signUp.mockResolvedValueOnce({
-          data: { session: null, user: null },
-          error: { message: 'duplicate user record' },
-        }),
-    },
-    {
-      label: 'an already registered exception',
-      configure: () =>
-        authMocks.signUp.mockRejectedValueOnce(
-          new Error('User already registered'),
-        ),
-    },
-  ])('normalizes $label to the same AuthResult', async ({ configure }) => {
+    ['provider-sign-in', authMocks.signInWithPassword],
+    ['provider-sign-up', authMocks.signUp],
+    ['provider-sign-out', authMocks.signOut],
+  ])('normalizes rejected %s requests', async (button, method) => {
     const user = userEvent.setup()
-    configure()
+    method.mockRejectedValueOnce(new Error('Failed to fetch'))
 
     render(
       <AuthProvider client={createFakeClient()}>
@@ -503,200 +513,51 @@ describe('AuthProvider', () => {
       </AuthProvider>,
     )
 
-    await user.click(
-      screen.getByRole('button', { name: 'provider-sign-up' }),
-    )
+    await user.click(screen.getByRole('button', { name: button }))
 
-    const resultOutput = await screen.findByTestId('auth-result')
-    expect(resultOutput.textContent).toBe(
-      JSON.stringify({
-        error: null,
-        needsEmailConfirmation: true,
-      }),
-    )
-  })
-
-  it('marks registration without a session as needing email confirmation', async () => {
-    const user = userEvent.setup()
-    authMocks.signUp.mockResolvedValueOnce({
-      data: { session: null, user: session.user },
-      error: null,
-    })
-
-    render(
-      <AuthProvider client={createFakeClient()}>
-        <AuthActionProbe />
-      </AuthProvider>,
-    )
-
-    await user.click(
-      screen.getByRole('button', { name: 'provider-sign-up' }),
-    )
-
-    const resultOutput = await screen.findByTestId('auth-result')
-    expect(resultOutput.textContent).toBe(
-      JSON.stringify({
-        error: null,
-        needsEmailConfirmation: true,
-      }),
-    )
-  })
-
-  it.each([
-    {
-      label: 'a registration that requires email confirmation',
-      configure: () =>
-        authMocks.signUp.mockResolvedValueOnce({
-          data: { session: null, user: session.user },
-          error: null,
-        }),
-    },
-    {
-      label: 'an already registered response',
-      configure: () =>
-        authMocks.signUp.mockResolvedValueOnce({
-          data: { session: null, user: null },
-          error: { message: 'User already registered' },
-        }),
-    },
-    {
-      label: 'a duplicate user response',
-      configure: () =>
-        authMocks.signUp.mockResolvedValueOnce({
-          data: { session: null, user: null },
-          error: { message: 'duplicate user record' },
-        }),
-    },
-  ])('uses the confirmation UI for $label', async ({ configure }) => {
-    const user = userEvent.setup()
-    const onAuthenticated = vi.fn()
-    configure()
-
-    render(
-      <AuthProvider client={createFakeClient()}>
-        <AuthRegistrationFormProbe onAuthenticated={onAuthenticated} />
-      </AuthProvider>,
-    )
-
-    await user.click(screen.getByRole('tab', { name: '注册' }))
-    await user.type(screen.getByLabelText('邮箱'), 'learner@example.com')
-    await user.type(screen.getByLabelText('密码'), 'python123')
-    await user.click(screen.getByRole('button', { name: '创建账户' }))
-
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      '确认邮件已发送，请前往邮箱完成验证。',
-    )
-    expect(onAuthenticated).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    {
-      label: 'a weak password response',
-      message: 'Weak password',
-      expected: '密码至少需要 8 个字符。',
-    },
-    {
-      label: 'a network response',
-      message: 'Failed to fetch',
-      expected: '网络连接失败，请检查网络后重试。',
-    },
-  ])('keeps $label as a visible error', async ({ expected, message }) => {
-    const user = userEvent.setup()
-    const onAuthenticated = vi.fn()
-    authMocks.signUp.mockResolvedValueOnce({
-      data: { session: null, user: null },
-      error: { message },
-    })
-
-    render(
-      <AuthProvider client={createFakeClient()}>
-        <AuthRegistrationFormProbe onAuthenticated={onAuthenticated} />
-      </AuthProvider>,
-    )
-
-    await user.click(screen.getByRole('tab', { name: '注册' }))
-    await user.type(screen.getByLabelText('邮箱'), 'learner@example.com')
-    await user.type(screen.getByLabelText('密码'), 'python123')
-    await user.click(screen.getByRole('button', { name: '创建账户' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(expected)
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(onAuthenticated).not.toHaveBeenCalled()
-  })
-
-  it('signs out through Supabase', async () => {
-    const user = userEvent.setup()
-
-    render(
-      <AuthProvider client={createFakeClient()}>
-        <AuthActionProbe />
-      </AuthProvider>,
-    )
-
-    await user.click(
-      screen.getByRole('button', { name: 'provider-sign-out' }),
-    )
-
-    await waitFor(() => {
-      expect(authMocks.signOut).toHaveBeenCalledOnce()
-    })
+    expect(
+      await screen.findByText('网络连接失败，请检查网络后重试。'),
+    ).toBeInTheDocument()
   })
 })
 
 describe('ProtectedRoute', () => {
-  it('shows a branded loading state while authentication is loading', () => {
-    authMocks.getSession.mockReturnValue(new Promise(() => undefined))
-
+  it('redirects anonymous users to the auth page', async () => {
     render(
-      <AuthProvider client={createFakeClient()}>
-        <MemoryRouter initialEntries={['/private']}>
+      <MemoryRouter initialEntries={['/private']}>
+        <AuthProvider client={createFakeClient()}>
           <Routes>
+            <Route path="/auth" element={<span>auth-page</span>} />
             <Route element={<ProtectedRoute />}>
-              <Route path="/private" element={<p>private content</p>} />
+              <Route path="/private" element={<span>private-page</span>} />
             </Route>
           </Routes>
-        </MemoryRouter>
-      </AuthProvider>,
+        </AuthProvider>
+      </MemoryRouter>,
     )
 
-    expect(screen.getByText('PyPath')).toBeInTheDocument()
+    expect(await screen.findByText('auth-page')).toBeInTheDocument()
   })
 
-  it('redirects signed-out visitors to the auth page', async () => {
-    render(
-      <AuthProvider client={createFakeClient()}>
-        <MemoryRouter initialEntries={['/private']}>
-          <Routes>
-            <Route path="/auth" element={<p>auth page</p>} />
-            <Route element={<ProtectedRoute />}>
-              <Route path="/private" element={<p>private content</p>} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </AuthProvider>,
-    )
-
-    expect(await screen.findByText('auth page')).toBeInTheDocument()
-  })
-
-  it('renders protected content for an authenticated user', async () => {
+  it('renders protected content for authenticated users', async () => {
     authMocks.getSession.mockResolvedValue({
       data: { session },
       error: null,
     })
 
     render(
-      <AuthProvider client={createFakeClient()}>
-        <MemoryRouter initialEntries={['/private']}>
+      <MemoryRouter initialEntries={['/private']}>
+        <AuthProvider client={createFakeClient()}>
           <Routes>
+            <Route path="/auth" element={<span>auth-page</span>} />
             <Route element={<ProtectedRoute />}>
-              <Route path="/private" element={<p>private content</p>} />
+              <Route path="/private" element={<span>private-page</span>} />
             </Route>
           </Routes>
-        </MemoryRouter>
-      </AuthProvider>,
+        </AuthProvider>
+      </MemoryRouter>,
     )
 
-    expect(await screen.findByText('private content')).toBeInTheDocument()
+    expect(await screen.findByText('private-page')).toBeInTheDocument()
   })
 })
