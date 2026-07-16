@@ -44,10 +44,10 @@ VITE_SUPABASE_ANON_KEY=your-public-anon-key
    - 本地快速验收可暂时关闭；若开启，测试账号 A、B 都要先完成邮箱确认。
 5. 在 Authentication 的 URL Configuration 中配置：
    - 本地阶段的 Site URL：`http://localhost:5173`
-   - 部署后的 Site URL：`https://<YOUR_VERCEL_PRODUCTION_DOMAIN>`
+   - 部署后的 Site URL：`https://pypath-learning.vercel.app`
    - Redirect URLs：
      `http://localhost:5173/**` 和
-     `https://<YOUR_VERCEL_PRODUCTION_DOMAIN>/**`
+     `https://pypath-learning.vercel.app/**`
 6. 从项目 API 设置中复制 Project URL 和公开 anon key，分别写入
    `VITE_SUPABASE_URL` 与 `VITE_SUPABASE_ANON_KEY`。
 
@@ -73,7 +73,7 @@ pnpm build
 
 ## Vercel 静态部署
 
-当前生产 URL：`<待控制器完成 Vercel 部署后更新>`
+当前生产 URL：`https://pypath-learning.vercel.app`
 
 1. 在 Vercel 导入仓库，并将项目根目录指向本应用目录。
 2. Framework Preset 选择 Vite，Node.js 选择 `20.x`。
@@ -83,8 +83,8 @@ pnpm build
    `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`。
 5. 部署后验证首页及 `/roadmap`、`/projects`、`/notes` 直接访问和刷新均正常。
    `vercel.json` 会将 SPA 路由统一回写到 `index.html`。
-6. 控制器部署完成后，用实际域名替换本节生产 URL 占位符，并同步更新
-   Supabase 的 Site URL 与 Redirect URLs。
+6. 当前生产站点已部署在 `https://pypath-learning.vercel.app`，且 Supabase
+   的 Site URL 与 Redirect URLs 已按该域名配置。
 
 ## 双账号 RLS 与恢复验收
 
